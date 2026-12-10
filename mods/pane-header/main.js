@@ -106,6 +106,13 @@ export default class Pane extends View {
     const p = all.find(p => p.pane === pane);
     if (!p) return div();
     if (p.mod === "editor") return this.editorHeader(p);
+    if (p.mod === "desktop") {
+      const t = theme();
+      return h_flex().id(`pane-head-${pane}`).size_full().px(14).gap(8).items_center().bg(t.background).text_size(12.5)
+        .on_click(() => run("pane.focus", { pane }))
+        .child(svg("mods/desktop/monitor.svg").size(14).flex_none().text_color(t.foreground))
+        .child(div().font_medium().text_color(t.foreground).child("Desktop"));
+    }
     const base = theme();
     const background = p.program_background;
     const t = background ? programInk(base, background) : base;

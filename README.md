@@ -22,6 +22,7 @@ it and asks you to open it once and run the command again.
 * Files open in editor tabs. Ctrl+S saves, closing an unsaved file asks first, Markdown has a preview
 * Port forwarding from a remote machine over SSH
 * A shorter new tab menu
+* Remote Desktop from the new tab menu, through Apache Guacamole on port 8082 of the remote machine, forwarded over SSH
 * Dark theme
 
 ## Remote machines

@@ -1,7 +1,7 @@
 // Copied from Herdr's "new-menu" mod (Apache-2.0, see LICENSE and NOTICE); may be modified.
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { theme, spaces, panes, run, openOverlay, closeOverlay, props, window, keys } from "herdr";
+import { theme, spaces, panes, run, openOverlay, closeOverlay, props, window, keys, setShared } from "herdr";
 
 function formatShortcut(keys, mac) {
   const labels = mac
@@ -66,11 +66,17 @@ export default class NewMenu extends View {
   render() {
     const t = theme();
     const space = spaces().find(s => s.active);
-    return v_flex().id("tab-menu").w_full().h(145).bg(t.popover).p(5).text_size(12.8)
+    // Remote desktop: only for a remote machine, and only while no Desktop tab is open.
+    const desktop = Boolean(space?.machine) && !panes().some(p => p.mod === "desktop");
+    return v_flex().id("tab-menu").w_full().h(desktop ? 176 : 145).bg(t.popover).p(5).text_size(12.8)
       .child(this.row("terminal", svg("icons/shell.svg").size(14), "Terminal", () => run("tab.new", { space: space?.id }), shortcut("tab.new")))
+      .when(desktop, el => el.child(this.row("desktop", svg("mods/desktop/monitor.svg").size(14), "Desktop", () => {
+        setShared("desktop.requested", Date.now());
+        run("tab.new", { space: space?.id, mod: "desktop", props: { on: space?.machine }, name: "Desktop" });
+      }, "RDP")))
       .child(div().h(1).mx(4).my(5).bg(t.border))
       .child(this.row("space", div().w(14).child("+"), "New space", () => run("space.new"), shortcut("space.new")))
       .child(this.row("worktree", svg("mods/workspace-chrome/branch.svg").size(14), "New worktree...", () => openOverlay({ mod: "worktree", kind: "dialog", width: 460, height: 280, props: { space: space?.id, folder: panes().find(p => p.focused)?.cwd, action: "new" } }), "", Boolean(space)))
-      .child(this.row("worktree-open", svg("mods/workspace-chrome/branch.svg").size(14), "Open worktree\u2026", () => openOverlay({ mod: "worktree", kind: "dialog", width: 560, height: 480, props: { space: space?.id, folder: panes().find(p => p.focused)?.cwd, action: "open" } }), "", Boolean(space)));
+      .child(this.row("worktree-open", svg("mods/workspace-chrome/branch.svg").size(14), "Open worktree...", () => openOverlay({ mod: "worktree", kind: "dialog", width: 560, height: 480, props: { space: space?.id, folder: panes().find(p => p.focused)?.cwd, action: "open" } }), "", Boolean(space)));
   }
 }
