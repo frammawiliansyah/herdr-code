@@ -8,6 +8,14 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, TextView } from "gpui-base";
 import { readTextFile, writeTextFile, exec, hc, run, spaces, shared, setShared, openOverlay, closeOverlay, props, theme, settings, appHome, nextCommand, checking } from "herdr";
 
+// Plain ssh machines, plus the ones routed through mods/machines/gate.sh.
+function sshAddress(m) {
+  if (!m) return null;
+  if (!m.via) return m.target;
+  const [command, , address] = m.target.split(" ");
+  return command.endsWith("/machines/gate.sh") ? address : null;
+}
+
 const MARKDOWN = /\.(md|markdown|mdx)$/i;
 const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", toml: "yaml", jsonc: "json", svelte: "html", vue: "html" };
 
@@ -23,7 +31,7 @@ async function writeFile(file, on, text) {
   let target = "";
   if (on) {
     const r = await hc(["machine", "ls", "--json"]);
-    target = JSON.parse(r.stdout).machines.find((m) => m.name === on)?.target;
+    target = sshAddress(JSON.parse(r.stdout).machines.find((m) => m.name === on));
     if (!target) throw new Error("Cannot find the SSH address of this machine");
   }
   const tmp = `${appHome()}/data/editor-${Date.now()}-${Math.floor(Math.random() * 1e9)}.tmp`;

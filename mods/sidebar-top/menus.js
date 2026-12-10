@@ -105,7 +105,7 @@ export class SidebarMenu {
         },
       })),
       { label: "Add machine", icon: "plus", action: () => { close(); run("mod.open", { name: "machine-add" }); } },
-      { label: "Manage machines", icon: "settings", action: () => { close(); run("app.settings", { section: "machines" }); } },
+      { label: "Manage machines", icon: "settings", action: () => { close(); openOverlay({ mod: "machines", kind: "dialog", width: 480, height: 360 }); } },
     ];
   }
 

@@ -12,12 +12,21 @@ function currentMachine() {
 
 const label = (machine) => (machine && machine.length <= 3 ? machine.toUpperCase() : machine);
 
+// Plain ssh machines, plus the ones routed through mods/machines/gate.sh.
+function sshAddress(m) {
+  if (!m) return null;
+  if (!m.via) return m.target;
+  const [command, , address] = m.target.split(" ");
+  return command.endsWith("/machines/gate.sh") ? address : null;
+}
+
 // The ssh destination herdr-core uses for this machine.
 async function sshTarget(machine) {
   const r = await hc(["machine", "ls", "--json"]);
   const found = JSON.parse(r.stdout).machines.find((m) => m.name === machine);
-  if (!found || found.via) throw new Error("This machine is not reached over plain SSH");
-  return found.target;
+  const address = sshAddress(found);
+  if (!address) throw new Error("This machine is not reached over plain SSH");
+  return address;
 }
 
 async function ports(args) {

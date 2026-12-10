@@ -1,7 +1,7 @@
 // Copied from Herdr's "sheet-side" mod (Apache-2.0, see LICENSE and NOTICE); may be modified.
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { agents, checking, hc, keys, layout, openOverlay, props, run, spaces, theme, updates, window } from "herdr";
+import { agents, appHome, checking, exec, hc, keys, layout, openOverlay, props, run, spaces, theme, updates, window } from "herdr";
 import { AgentList, groupedBySpace } from "./agents.js";
 import { SidebarMenu, formatShortcut, icon } from "./menus.js";
 import { SpaceList } from "./spaces.js";
@@ -33,8 +33,21 @@ export default class SheetSide extends View {
     this.checkingMachines = true;
     cx.spawn(async cx => {
       try {
-        const r = await hc(["machine", "ls", "--json"]);
-        const next = new Map(JSON.parse(r.stdout).machines.map(m => [m.name, m.state]));
+        const ctl = `${appHome()}/mods/machines/ctl.sh`;
+        const [r, g] = await Promise.all([hc(["machine", "ls", "--json"]), exec("sh", [ctl, "state"], { timeout: 5000 })]);
+        const gates = new Map(g.stdout.split("\n").filter(Boolean).map(line => {
+          const [id, stopped, trying] = line.split(" ");
+          return [id, { stopped: stopped === "1", trying: Number(trying) }];
+        }));
+        this.gateIds = new Map();
+        const next = new Map(JSON.parse(r.stdout).machines.map(m => {
+          const [command, id] = m.via ? m.target.split(" ") : [];
+          const gate = command?.endsWith("/machines/gate.sh") ? gates.get(id) : null;
+          if (gate) this.gateIds.set(m.name, id);
+          if (gate?.stopped) return [m.name, "stopped"];
+          if (gate && m.state !== "connected" && gate.trying >= 30) return [m.name, "paused"];
+          return [m.name, m.state];
+        }));
         for (const [name, state] of next) if (state === "connected") this.seen.add(name);
         if (JSON.stringify([...next]) !== JSON.stringify([...this.states])) {
           this.states = next;
@@ -51,11 +64,29 @@ export default class SheetSide extends View {
   // The remote that is not connected right now: the shown one first, else any.
   // A machine waiting for a password is not "connecting", so it is left out.
   waitingMachine(active) {
-    const waiting = name => this.states?.has(name) && !["connected", "needs_login"].includes(this.states.get(name));
+    const waiting = name => this.states?.has(name) && !["connected", "needs_login", "stopped", "paused"].includes(this.states.get(name));
     const name = active && waiting(active) ? active : [...(this.states?.keys() ?? [])].find(waiting);
     if (!name) return null;
     const title = name.length <= 3 ? name.toUpperCase() : name;
     return { title, text: this.seen.has(name) ? "Reconnecting..." : "Connecting..." };
+  }
+
+  // A machine that gave up after 30s: the shown one first, else any.
+  pausedMachine(active) {
+    if (active && this.states?.get(active) === "paused") return active;
+    return [...(this.states?.keys() ?? [])].find(name => this.states.get(name) === "paused") ?? null;
+  }
+
+  connect(name, cx) {
+    this.states.set(name, "connecting");
+    cx.notify();
+    cx.spawn(async () => {
+      try {
+        await exec("sh", [`${appHome()}/mods/machines/ctl.sh`, "connect", this.gateIds.get(name), name], { timeout: 45000 });
+      } catch {
+        // The footer shows the result on the next check.
+      }
+    });
   }
 
   button(t, id, glyph, label, action) {
@@ -104,6 +135,7 @@ export default class SheetSide extends View {
     // A hairline like the one over Agents: a long list ends here instead of running into the footer.
     const lights = window()?.platform === "macos" && !window()?.fullscreen;
     const waiting = this.waitingMachine(machine);
+    const paused = waiting ? null : this.pausedMachine(machine);
     return h_flex().size_full().pl(lights ? 80 : 8).pr(8).pt(lights ? 8 : 0).pb(5).items_center().justify_between().border_b(1).border_color(t.border)
       .child(h_flex().id("sheet-machines").h(28).min_w(0).px(8).gap(9).items_center().rounded(7)
         .text_size(12.5).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(openMachines)
@@ -113,6 +145,10 @@ export default class SheetSide extends View {
         .when(!waiting, el => el.child(icon(machine ? "server" : "monitor", 15))
           .child(div().min_w(0).truncate().child(label)))
         .child(icon("chevron-down", 13)))
+      .when(Boolean(paused), el => el.child(h_flex().id("sheet-connect").h(22).flex_none().px(8).ml_auto().mr(4).items_center().rounded(6)
+        .border_1().border_color(t.border).text_size(11.5).text_color(t.blocked).cursor_pointer().hover(s => s.bg(t.hover))
+        .tooltip(`No connection to ${paused} after 30s. Try again for 30s.`)
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => this.connect(paused, cx)).child("Connect")))
       .child(settings);
   }
 

@@ -22,11 +22,20 @@ else
 fi
 `;
 
+// Plain ssh machines, plus the ones routed through mods/machines/gate.sh.
+function sshAddress(m) {
+  if (!m) return null;
+  if (!m.via) return m.target;
+  const [command, , address] = m.target.split(" ");
+  return command.endsWith("/machines/gate.sh") ? address : null;
+}
+
 async function sshTarget(machine) {
   const r = await hc(["machine", "ls", "--json"]);
   const found = JSON.parse(r.stdout).machines.find((m) => m.name === machine);
-  if (!found || found.via) throw new Error("Open this tab on a computer that reaches this machine over SSH");
-  return found.target;
+  const address = sshAddress(found);
+  if (!address) throw new Error("Open this tab on a computer that reaches this machine over SSH");
+  return address;
 }
 
 async function ports(args) {

@@ -21,6 +21,7 @@ it and asks you to open it once and run the command again.
 * Select several files with Cmd or Shift, then drag them into a terminal or editor to paste their paths
 * Files open in editor tabs. Ctrl+S saves, closing an unsaved file asks first, Markdown has a preview
 * Port forwarding from a remote machine over SSH
+* Start and Stop for remote machines. A connection attempt gives up after 30 seconds and waits for you to press Connect (Machine switcher, Manage machines)
 * A shorter new tab menu
 * Remote Desktop from the new tab menu, through Apache Guacamole on port 8082 of the remote machine, forwarded over SSH
 * Dark theme

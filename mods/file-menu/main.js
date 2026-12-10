@@ -5,6 +5,14 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { exec, hc, openOverlay, closeOverlay, run, props, theme, appHome, readTextFile, setShared, notify, checking } from "herdr";
 
+// Plain ssh machines, plus the ones routed through mods/machines/gate.sh.
+function sshAddress(m) {
+  if (!m) return null;
+  if (!m.via) return m.target;
+  const [command, , address] = m.target.split(" ");
+  return command.endsWith("/machines/gate.sh") ? address : null;
+}
+
 const base = (path) => path.split("/").filter(Boolean).pop() ?? "/";
 const dirname = (path) => path.slice(0, path.lastIndexOf("/")) || "/";
 const join = (dir, name) => `${dir.replace(/\/$/, "")}/${name}`;
@@ -107,7 +115,7 @@ export default class FileMenu extends View {
     cx.spawn(async (cx) => {
       try {
         const r = await hc(["machine", "ls", "--json"]);
-        const target = JSON.parse(r.stdout).machines.find((m) => m.name === this.on)?.target;
+        const target = sshAddress(JSON.parse(r.stdout).machines.find((m) => m.name === this.on));
         if (!target) throw new Error("Cannot find the SSH address of this machine");
         const kind = this.kind === "folder" ? "folder" : "file";
         const d = await exec("bash", [`${appHome()}/mods/file-menu/download.sh`, target, this.path, kind], { timeout: 600000 });

@@ -1,0 +1,8 @@
+{
+  "place": "none",
+  "title": "Machines",
+  "overlay": { "kind": "dialog", "width": 480, "height": 360 },
+  "palette": [
+    { "title": "Machines: start, stop, connect", "command": "mod.open", "args": { "name": "machines" }, "words": "ssh remote disconnect" }
+  ]
+}
