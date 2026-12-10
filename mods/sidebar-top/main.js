@@ -1,7 +1,7 @@
 // Copied from Herdr's "sheet-side" mod (Apache-2.0, see LICENSE and NOTICE); may be modified.
-import { View, div, image } from "gpui-kit";
+import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { agents, checking, keys, layout, openOverlay, props, run, spaces, theme, updates, window } from "herdr";
+import { agents, checking, hc, keys, layout, openOverlay, props, run, spaces, theme, updates, window } from "herdr";
 import { AgentList, groupedBySpace } from "./agents.js";
 import { SidebarMenu, formatShortcut, icon } from "./menus.js";
 import { SpaceList } from "./spaces.js";
@@ -18,7 +18,44 @@ export default class SheetSide extends View {
       this.scroll = ScrollHandle.new();
     } else if (this.part === "agents") {
       this.agents = new AgentList(cx, persist);
+    } else if (this.part === "foot") {
+      this.states = new Map(); // remote machine -> connection state
+      this.seen = new Set(); // machines that have been connected at least once
+      if (persist) {
+        this.checkMachines(cx);
+        cx.timer.every(1500, cx => { if (window()?.visible) this.checkMachines(cx); });
+      }
     }
+  }
+
+  checkMachines(cx) {
+    if (this.checkingMachines) return;
+    this.checkingMachines = true;
+    cx.spawn(async cx => {
+      try {
+        const r = await hc(["machine", "ls", "--json"]);
+        const next = new Map(JSON.parse(r.stdout).machines.map(m => [m.name, m.state]));
+        for (const [name, state] of next) if (state === "connected") this.seen.add(name);
+        if (JSON.stringify([...next]) !== JSON.stringify([...this.states])) {
+          this.states = next;
+          cx.notify();
+        }
+      } catch {
+        // Keep the last known state; the next tick tries again.
+      } finally {
+        this.checkingMachines = false;
+      }
+    });
+  }
+
+  // The remote that is not connected right now: the shown one first, else any.
+  // A machine waiting for a password is not "connecting", so it is left out.
+  waitingMachine(active) {
+    const waiting = name => this.states?.has(name) && !["connected", "needs_login"].includes(this.states.get(name));
+    const name = active && waiting(active) ? active : [...(this.states?.keys() ?? [])].find(waiting);
+    if (!name) return null;
+    const title = name.length <= 3 ? name.toUpperCase() : name;
+    return { title, text: this.seen.has(name) ? "Reconnecting..." : "Connecting..." };
   }
 
   button(t, id, glyph, label, action) {
@@ -66,11 +103,16 @@ export default class SheetSide extends View {
 
     // A hairline like the one over Agents: a long list ends here instead of running into the footer.
     const lights = window()?.platform === "macos" && !window()?.fullscreen;
+    const waiting = this.waitingMachine(machine);
     return h_flex().size_full().pl(lights ? 80 : 8).pr(8).pt(lights ? 8 : 0).pb(5).items_center().justify_between().border_b(1).border_color(t.border)
       .child(h_flex().id("sheet-machines").h(28).min_w(0).px(8).gap(9).items_center().rounded(7)
         .text_size(12.5).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(openMachines)
-        .child(icon(machine ? "server" : "monitor", 15))
-        .child(div().min_w(0).truncate().child(label)).child(icon("chevron-down", 13)))
+        .when(Boolean(waiting), el => el.tooltip(`${waiting?.title}: ${waiting?.text}`)
+          .child(svg("mods/workspace-chrome/spinner.svg").size(13).flex_none().text_color(t.working).spin(900))
+          .child(div().min_w(0).truncate().text_color(t.working).child(waiting?.text ?? "")))
+        .when(!waiting, el => el.child(icon(machine ? "server" : "monitor", 15))
+          .child(div().min_w(0).truncate().child(label)))
+        .child(icon("chevron-down", 13)))
       .child(settings);
   }
 
