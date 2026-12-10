@@ -1,0 +1,6 @@
+{
+  "place": "none",
+  "palette": [
+    { "title": "Open folder...", "command": "mod.open", "args": { "name": "project-open" }, "words": "folder directory space" }
+  ]
+}

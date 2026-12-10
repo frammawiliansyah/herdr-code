@@ -1,0 +1,14 @@
+herdr-code
+
+Parts of this repository are copied from the mods and layout that ship with the
+Herdr app (https://herdr.dev), licensed under the Apache License 2.0, and then
+modified:
+
+  mods/sidebar-top     from Herdr's sheet-side
+  mods/project-files   from Herdr's files
+  mods/pane-header     from Herdr's sheet-pane
+  mods/tab-menu        from Herdr's new-menu
+  mods/project-tabs    from Herdr's sheet-tabs
+  layouts/projects.json from Herdr's main layout
+
+This is not an official Herdr project.

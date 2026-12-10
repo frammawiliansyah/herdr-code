@@ -1,0 +1,6 @@
+{
+  "place": "none",
+  "palette": [
+    { "title": "Forward a port...", "command": "mod.open", "args": { "name": "ports" }, "words": "ports tunnel ssh localhost" }
+  ]
+}

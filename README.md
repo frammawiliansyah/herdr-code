@@ -1,0 +1,58 @@
+# herdr-code
+
+Turns the [Herdr app](https://herdr.dev) into a small code workspace on macOS and Linux.
+This is not an official Herdr project.
+
+## Install
+
+Open the Herdr app once, then run:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/frammawiliansyah/herdr-code/main/install.sh | bash
+```
+
+Quit Herdr and open it again. If the app is not installed yet, the script installs
+it and asks you to open it once and run the command again.
+
+## Features
+
+* Sidebar with a machine switcher, your open projects and the files of the current project
+* File menu on right click: new file, new folder, rename, move to Trash, copy path, download from a remote machine
+* Select several files with Cmd or Shift, then drag them into a terminal or editor to paste their paths
+* Files open in editor tabs. Ctrl+S saves, closing an unsaved file asks first, Markdown has a preview
+* Port forwarding from a remote machine over SSH
+* A shorter new tab menu
+* Dark theme
+
+## Remote machines
+
+Machines are personal, so they are not part of this repository. Add yours with:
+
+```bash
+hc machine add <ssh-host> --name <name>
+```
+
+The SSH host must accept a key login.
+
+## Saving your own changes
+
+```bash
+git clone https://github.com/frammawiliansyah/herdr-code.git
+cd herdr-code
+./export.sh
+git diff
+git commit -am "Update setup"
+git push
+```
+
+Check the diff before you push, because this repository is public.
+
+## What the installer changes
+
+It writes only inside `~/.config/herdr-app`, and also sets the app icon to your
+system terminal icon. Replaced files are copied to `~/.config/herdr-app-backup-<time>`.
+The mods run `ssh` and shell commands to read and change files on your machines.
+
+## License
+
+Apache 2.0. See [NOTICE](NOTICE) for the parts that come from Herdr.
