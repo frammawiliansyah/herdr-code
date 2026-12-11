@@ -337,7 +337,8 @@ export default class Files extends View {
     if (!this.root) return;
     const on = this.on ?? null;
     const items = kind === "file" ? 3 : kind === "folder" ? 5 : 4;
-    const height = 10 + 28 * (items + (on && kind !== "root" ? 1 : 0));
+    // One more row: Download on another machine, the file manager on this one.
+    const height = 10 + 28 * (items + (on && kind === "root" ? 0 : 1));
     openOverlay({ mod: "file-menu", kind: "popup", width: 190, height, at: event.position,
       props: { path: path ? under(this.root, path) : this.root, kind, on } });
   }

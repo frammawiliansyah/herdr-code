@@ -4,7 +4,7 @@
 // Download opens mods/downloads.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { exec, openOverlay, closeOverlay, run, props, theme, appHome, readTextFile, setShared, notify } from "herdr";
+import { exec, openOverlay, closeOverlay, run, props, theme, appHome, readTextFile, setShared, notify, window } from "herdr";
 
 const title = (name) => (name.length <= 3 ? name.toUpperCase() : name);
 const icon = (name, size) => svg(`mods/workspace-chrome/${name}.svg`).size(size).flex_none();
@@ -19,9 +19,15 @@ const ITEMS = {
   root: [["refresh", "Refresh"], ["new-file", "New File..."], ["new-folder", "New Folder..."], ["copy", "Copy Path"]],
 };
 
-// Download only makes sense for a remote machine.
+const MANAGER = { macos: "Show in Finder", windows: "Show in Explorer" };
+// In a file manager a file is selected inside its folder, a folder is opened.
+const REVEAL = 'if [ "$(uname)" = Darwin ]; then if [ -d "$1" ]; then open "$1"; else open -R "$1"; fi; elif [ -d "$1" ]; then nohup xdg-open "$1" >/dev/null 2>&1 & elif command -v nautilus >/dev/null; then nohup nautilus --select "$1" >/dev/null 2>&1 & else nohup xdg-open "$(dirname "$1")" >/dev/null 2>&1 & fi';
+
+// Download only makes sense for a remote machine, the file manager for this computer.
 export function menuItems(kind, on) {
-  return (ITEMS[kind] ?? []).filter(([id]) => id !== "download" || Boolean(on));
+  const items = (ITEMS[kind] ?? []).filter(([id]) => id !== "download" || Boolean(on));
+  if (!on) items.push(["reveal", MANAGER[window()?.platform] ?? "Show in Files"]);
+  return items;
 }
 
 export default class FileMenu extends View {
@@ -52,7 +58,9 @@ export default class FileMenu extends View {
   // Close the menu first: a dialog opened while the menu is up goes away with it.
   choose(action) {
     this.dismiss();
-    if (action === "refresh") {
+    if (action === "reveal") {
+      this.reveal();
+    } else if (action === "refresh") {
       setShared("files.changed", { at: Date.now(), gone: null, reload: true });
     } else if (action === "copy") {
       exec("sh", ["-c", 'if command -v pbcopy >/dev/null; then printf %s "$1" | pbcopy; elif [ -n "$WAYLAND_DISPLAY" ] && command -v wl-copy >/dev/null; then printf %s "$1" | wl-copy >/dev/null 2>&1; else printf %s "$1" | xclip -selection clipboard >/dev/null 2>&1; fi', "copy", this.path]);
@@ -63,6 +71,17 @@ export default class FileMenu extends View {
       const height = action === "delete" ? 260 : 300;
       openOverlay({ mod: "file-menu", kind: "dialog", width: 480, height, props: { path: this.path, kind: this.kind, on: this.on, action } });
     }
+  }
+
+  reveal() {
+    const failed = (e) => notify({ title: "Cannot open the file manager", body: String(e.message ?? e) });
+    if (window()?.platform === "windows") {
+      const path = this.path.replace(/\//g, "\\");
+      // Explorer exits with 1 even when it worked.
+      exec("explorer", [this.kind === "file" ? `/select,${path}` : path]).catch(failed);
+      return;
+    }
+    exec("sh", ["-c", REVEAL, "reveal", this.path]).then((r) => { if (r.code !== 0) failed(r.stderr.trim()); }, failed);
   }
 
   async operate(args) {

@@ -4,7 +4,7 @@
 set -euo pipefail
 
 REPO=frammawiliansyah/herdr-code
-MODS="machines project-open sidebar-top ports project-files editor pane-header file-menu tab-menu project-tabs desktop downloads image-view"
+MODS="machines project-open sidebar-top ports project-files editor pane-header file-menu tab-menu project-tabs desktop downloads image-view confirm"
 DEST="$HOME/.config/herdr-app"
 export PATH="$HOME/.local/bin:$PATH"
 

@@ -25,6 +25,9 @@ it and asks you to open it once and run the command again.
 * Switch a remote machine between SSH routes, shown with their addresses. Routes are the hosts in `~/.ssh/config` that share an ending, such as `lan-box-ssh` and `cloud-box-ssh`
 * Downloads and drag-and-drop uploads run in the background with progress in the sidebar
 * Images open in their own tab
+* On this computer, right-click a file or folder to show it in Finder, Explorer or Files
+* Right-click empty space or the header of the Files panel to refresh the list
+* Closing a space, tab or pane shows what is inside it and which agents are still busy
 * A shorter new tab menu
 * Remote Desktop from the new tab menu, through Apache Guacamole on port 8082 of the remote machine, forwarded over SSH
 * Dark theme
