@@ -1,0 +1,8 @@
+{
+  "place": "none",
+  "title": "Downloads",
+  "overlay": { "kind": "dialog", "width": 480, "height": 400 },
+  "palette": [
+    { "title": "Downloads", "command": "mod.open", "args": { "name": "downloads" }, "words": "download progress files" }
+  ]
+}

@@ -34,7 +34,7 @@ function programInk(theme, background) {
   };
 }
 
-// The file an editor tab shows. project-files records it in shared "editor.tabs".
+// The file an editor or image tab shows. project-files records it in shared "editor.tabs".
 function editorFile(p) {
   const space = spaces().find(s => s.tabs.some(t => t.id === p.tab));
   const tab = space?.tabs.find(t => t.id === p.tab);
@@ -65,14 +65,14 @@ export default class Pane extends View {
       .child(svg(`mods/pane/${icon}.svg`).size(14));
   }
 
-  modeButton(t, key, label, preview, current) {
+  modeButton(t, key, label, preview, current, setting = "editor.preview") {
     const active = current === preview;
     return h_flex().id(`ph-mode-${label}`).h(18).px(8).rounded(5).items_center().cursor_pointer().text_size(11.5)
       .bg(active ? t.selected : t.background)
       .text_color(active ? t.foreground : t.dim)
       .on_click((_e, cx) => {
         cx.stop_propagation();
-        setShared("editor.preview", { ...(shared("editor.preview") ?? {}), [key]: preview });
+        setShared(setting, { ...(shared(setting) ?? {}), [key]: preview });
       })
       .child(label);
   }
@@ -87,6 +87,8 @@ export default class Pane extends View {
     const status = info?.key ? shared("editor.status")?.[info.key] : null;
     const markdown = Boolean(info?.key) && /\.(md|markdown|mdx)$/i.test(name);
     const preview = markdown && shared("editor.preview")?.[info.key] === true;
+    const picture = p.mod === "image-view" && Boolean(info?.key) && !/\.svg$/i.test(name);
+    const actual = picture && shared("image.actual")?.[info.key] === true;
     return h_flex().id(`pane-head-${pane}`).size_full().px(14).gap(8).items_center().bg(t.background).text_size(12.5)
       .on_hover((hovered, cx) => { this.hovered = hovered; cx.notify(); })
       .on_click(() => run("pane.focus", { pane }))
@@ -97,6 +99,9 @@ export default class Pane extends View {
       .when(markdown, el => el.child(h_flex().flex_none().p(1).gap(2).rounded(6).border_1().border_color(t.border)
         .child(this.modeButton(t, info.key, "Edit", false, preview))
         .child(this.modeButton(t, info.key, "Preview", true, preview))))
+      .when(picture, el => el.child(h_flex().flex_none().p(1).gap(2).rounded(6).border_1().border_color(t.border)
+        .child(this.modeButton(t, info.key, "Fit", false, actual, "image.actual"))
+        .child(this.modeButton(t, info.key, "100%", true, actual, "image.actual"))))
       .when(this.hovered, el => el.child(this.button(t, `ph-x-${pane}`, "close", "pane.close", { pane })));
   }
 
@@ -105,7 +110,7 @@ export default class Pane extends View {
     const all = panes();
     const p = all.find(p => p.pane === pane);
     if (!p) return div();
-    if (p.mod === "editor") return this.editorHeader(p);
+    if (p.mod === "editor" || p.mod === "image-view") return this.editorHeader(p);
     if (p.mod === "desktop") {
       const t = theme();
       return h_flex().id(`pane-head-${pane}`).size_full().px(14).gap(8).items_center().bg(t.background).text_size(12.5)

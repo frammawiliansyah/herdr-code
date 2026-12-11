@@ -22,6 +22,9 @@ it and asks you to open it once and run the command again.
 * Files open in editor tabs. Ctrl+S saves, closing an unsaved file asks first, Markdown has a preview
 * Port forwarding from a remote machine over SSH
 * Start and Stop for remote machines. A connection attempt gives up after 30 seconds and waits for you to press Connect (Machine switcher, Manage machines)
+* Switch a remote machine between SSH routes, shown with their addresses. Routes are the hosts in `~/.ssh/config` that share an ending, such as `lan-box-ssh` and `cloud-box-ssh`
+* Downloads and drag-and-drop uploads run in the background with progress in the sidebar
+* Images open in their own tab
 * A shorter new tab menu
 * Remote Desktop from the new tab menu, through Apache Guacamole on port 8082 of the remote machine, forwarded over SSH
 * Dark theme

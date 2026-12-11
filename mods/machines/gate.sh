@@ -2,6 +2,7 @@
 # SSH gate for herdr-core, set up with: hc machine add --via "gate.sh <id> <ssh target>"
 # herdr-core retries forever. This refuses to dial when the machine is stopped,
 # or once 30 seconds have passed without a successful connection.
+PATH="$PATH:/opt/homebrew/bin"
 id=$1 target=$2
 shift 2
 dir="$HOME/.herdr-gate/$id"

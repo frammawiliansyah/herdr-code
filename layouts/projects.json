@@ -278,6 +278,20 @@
             "width": 1,
             "color": "border"
           }
+        },
+        {
+          "id": "sidebar-downloads",
+          "type": "block",
+          "content": {
+            "mod": "downloads",
+            "props": {
+              "part": "bar"
+            }
+          },
+          "size": {
+            "px": 70
+          },
+          "hidden": true
         }
       ],
       "size": {

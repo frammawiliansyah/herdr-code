@@ -1,17 +1,13 @@
 // Right-click menu of the Files panel, and the dialogs it opens.
 // props: { path, kind: "file" | "folder" | "root", on: machine or null }
-//        action (set for a dialog): "new-file" | "new-folder" | "rename" | "delete" | "download"
-import { View, div } from "gpui-kit";
+//        action (set for a dialog): "new-file" | "new-folder" | "rename" | "delete"
+// Download opens mods/downloads.
+import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { exec, hc, openOverlay, closeOverlay, run, props, theme, appHome, readTextFile, setShared, notify, checking } from "herdr";
+import { exec, openOverlay, closeOverlay, run, props, theme, appHome, readTextFile, setShared, notify } from "herdr";
 
-// Plain ssh machines, plus the ones routed through mods/machines/gate.sh.
-function sshAddress(m) {
-  if (!m) return null;
-  if (!m.via) return m.target;
-  const [command, , address] = m.target.split(" ");
-  return command.endsWith("/machines/gate.sh") ? address : null;
-}
+const title = (name) => (name.length <= 3 ? name.toUpperCase() : name);
+const icon = (name, size) => svg(`mods/workspace-chrome/${name}.svg`).size(size).flex_none();
 
 const base = (path) => path.split("/").filter(Boolean).pop() ?? "/";
 const dirname = (path) => path.slice(0, path.lastIndexOf("/")) || "/";
@@ -20,7 +16,7 @@ const join = (dir, name) => `${dir.replace(/\/$/, "")}/${name}`;
 const ITEMS = {
   file: [["rename", "Rename..."], ["delete", "Delete..."], ["copy", "Copy Path"], ["download", "Download"]],
   folder: [["new-file", "New File..."], ["new-folder", "New Folder..."], ["rename", "Rename..."], ["delete", "Delete..."], ["copy", "Copy Path"], ["download", "Download"]],
-  root: [["new-file", "New File..."], ["new-folder", "New Folder..."], ["copy", "Copy Path"]],
+  root: [["refresh", "Refresh"], ["new-file", "New File..."], ["new-folder", "New Folder..."], ["copy", "Copy Path"]],
 };
 
 // Download only makes sense for a remote machine.
@@ -45,7 +41,6 @@ export default class FileMenu extends View {
         cx.notify();
       });
     }
-    if (this.action === "download" && !checking()) this.download(cx);
   }
 
   dismiss() {
@@ -57,12 +52,16 @@ export default class FileMenu extends View {
   // Close the menu first: a dialog opened while the menu is up goes away with it.
   choose(action) {
     this.dismiss();
-    if (action === "copy") {
+    if (action === "refresh") {
+      setShared("files.changed", { at: Date.now(), gone: null, reload: true });
+    } else if (action === "copy") {
       exec("sh", ["-c", 'if command -v pbcopy >/dev/null; then printf %s "$1" | pbcopy; elif [ -n "$WAYLAND_DISPLAY" ] && command -v wl-copy >/dev/null; then printf %s "$1" | wl-copy >/dev/null 2>&1; else printf %s "$1" | xclip -selection clipboard >/dev/null 2>&1; fi', "copy", this.path]);
       notify({ title: "Path copied", body: this.path });
+    } else if (action === "download") {
+      openOverlay({ mod: "downloads", kind: "dialog", width: 480, height: 400, props: { start: { path: this.path, kind: this.kind, on: this.on } } });
     } else {
-      const height = action === "delete" ? 180 : action === "download" ? 150 : 170;
-      openOverlay({ mod: "file-menu", kind: "dialog", width: 420, height, props: { path: this.path, kind: this.kind, on: this.on, action } });
+      const height = action === "delete" ? 260 : 300;
+      openOverlay({ mod: "file-menu", kind: "dialog", width: 480, height, props: { path: this.path, kind: this.kind, on: this.on, action } });
     }
   }
 
@@ -110,33 +109,14 @@ export default class FileMenu extends View {
     });
   }
 
-  download(cx) {
-    this.busy = true;
-    cx.spawn(async (cx) => {
-      try {
-        const r = await hc(["machine", "ls", "--json"]);
-        const target = sshAddress(JSON.parse(r.stdout).machines.find((m) => m.name === this.on));
-        if (!target) throw new Error("Cannot find the SSH address of this machine");
-        const kind = this.kind === "folder" ? "folder" : "file";
-        const d = await exec("bash", [`${appHome()}/mods/file-menu/download.sh`, target, this.path, kind], { timeout: 600000 });
-        if (d.code !== 0) throw new Error(d.stderr.trim() || "Download failed");
-        notify({ title: "Downloaded", body: d.stdout.trim() });
-        this.dismiss();
-      } catch (e) {
-        this.error = String(e.message ?? e);
-        this.busy = false;
-        cx.notify();
-      }
-    });
-  }
-
   button(id, label, primary, onClick) {
     const t = theme();
-    return h_flex().id(id).h(30).px(14).rounded(7).items_center().justify_center().cursor_pointer()
+    return h_flex().id(id).h(36).flex_1().rounded(9).items_center().justify_center().cursor_pointer()
       .border_1().border_color(primary ? t.solid : t.border)
-      .bg(primary ? t.solid : t.popover)
+      .when(primary, (el) => el.bg(t.solid))
       .text_color(primary ? t.solid_foreground : t.foreground)
       .font_medium()
+      .hover((s) => (primary ? s.opacity(0.9) : s.bg(t.hover)))
       .on_click(onClick)
       .child(label);
   }
@@ -155,29 +135,41 @@ export default class FileMenu extends View {
   dialog() {
     const t = theme();
     const name = base(this.path);
-    const title = {
-      "new-file": "New file", "new-folder": "New folder", rename: `Rename ${name}`,
-      delete: `Delete ${name}?`, download: `Download ${name}`,
+    const folder = this.kind !== "file";
+    const where = this.on ? title(this.on) : "this computer";
+    const view = {
+      "new-file": { title: "New file", ok: "Create", glyph: "file-text", text: `Creates an empty file inside ${name}.` },
+      "new-folder": { title: "New folder", ok: "Create", glyph: "folder-plus", text: `Creates a folder inside ${name}.` },
+      rename: { title: `Rename ${this.kind}`, ok: "Rename", glyph: "square-pen", text: "Type the new name. It stays in the same folder." },
+      delete: { title: `Delete ${this.kind}?`, ok: "Move to Trash", glyph: folder ? "folder" : "file-text",
+        text: `${folder ? "The folder and everything in it" : "The file"} will be moved to the Trash on ${where}, so you can still get it back.` },
     }[this.action];
-    const ok = { "new-file": "Create", "new-folder": "Create", rename: "Rename", delete: "Move to Trash" }[this.action];
+    const danger = this.action === "delete";
 
-    let body;
-    if (this.input) {
-      body = Input.new(this.input).h(32).px(10).rounded(7).border_1().border_color(t.input).bg(t.background).text_color(t.foreground);
-    } else if (this.action === "delete") {
-      body = div().text_color(t.dim).child(`The ${this.kind} will be moved to the Trash.`);
-    } else {
-      body = div().text_color(t.dim).child(this.busy ? "Downloading to your Downloads folder..." : "");
-    }
-
-    return v_flex().size_full().p(18).gap(10).justify_between().bg(t.popover).text_size(13)
-      .child(v_flex().gap(10)
-        .child(div().truncate().text_size(15).font_semibold().text_color(t.foreground).child(title))
-        .child(body)
-        .when(Boolean(this.error), (el) => el.child(div().text_color(t.blocked).child(this.error ?? ""))))
-      .child(h_flex().gap(8).justify_end()
-        .child(this.button("fm-cancel", this.action === "download" ? "Close" : "Cancel", false, () => this.dismiss()))
-        .when(Boolean(ok), (el) => el.child(this.button("fm-ok", this.busy ? "Working..." : ok, true, (_e, cx) => this.submit(cx)))));
+    return v_flex().size_full().text_size(13).bg(t.popover)
+      .child(h_flex().flex_none().px(18).pt(16).pb(12).gap(10).items_center()
+        .child(v_flex().flex_1().gap(2)
+          .child(div().text_size(16).font_semibold().text_color(t.foreground).child(view.title))
+          .child(div().text_size(12).text_color(t.dim).child(`On ${where}`)))
+        .child(h_flex().id("fm-close").size(28).flex_none().rounded(7).items_center().justify_center().cursor_pointer()
+          .text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground))
+          .on_click(() => this.dismiss())
+          .child(icon("x", 15))))
+      .child(v_flex().flex_1().min_h(0).px(18).gap(8)
+        .child(v_flex().flex_none().p(14).gap(12).rounded(12).border_1().border_color(t.border).bg(t.background)
+          .child(h_flex().gap(12).items_center()
+            .child(h_flex().size(40).flex_none().rounded(10).bg(t.hover).items_center().justify_center()
+              .text_color(danger ? t.blocked : t.foreground).child(icon(view.glyph, 19)))
+            .child(v_flex().flex_1().min_w(0).gap(3)
+              .child(div().truncate().text_size(14.5).font_semibold().text_color(t.foreground).child(name))
+              .child(div().truncate().text_size(12).text_color(t.dim).child(this.path))))
+          .child(div().text_size(12.5).line_height("18px").text_color(t.muted).child(view.text))
+          .when(Boolean(this.input), (el) => el.child(
+            Input.new(this.input).h(32).px(10).rounded(7).border_1().border_color(t.input).bg(t.popover).text_color(t.foreground))))
+        .when(Boolean(this.error), (el) => el.child(div().text_size(12).text_color(t.blocked).child(this.error ?? ""))))
+      .child(h_flex().flex_none().px(18).pt(12).pb(16).gap(8)
+        .child(this.button("fm-cancel", "Cancel", false, () => this.dismiss()))
+        .child(this.button("fm-ok", this.busy ? "Working..." : view.ok, true, (_e, cx) => this.submit(cx))));
   }
 
   render() {

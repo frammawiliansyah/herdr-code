@@ -3,7 +3,8 @@
 #   ctl.sh stop <id>               stop and drop the connection
 #   ctl.sh connect <id> <name>     try for 30 seconds
 #   ctl.sh enable <name> <target>  route a plain SSH machine through gate.sh
-PATH="$HOME/.local/bin:$PATH"
+#   ctl.sh routes                  one line per Host in ~/.ssh/config: <host> <address ssh dials>
+PATH="$HOME/.local/bin:/opt/homebrew/bin:$PATH"
 root="$HOME/.herdr-gate"
 gate="$(cd "$(dirname "$0")" && pwd)/gate.sh"
 
@@ -13,6 +14,12 @@ dial() {
 }
 
 case $1 in
+  routes)
+    awk 'tolower($1) == "host" { for (i = 2; i <= NF; i++) if ($i !~ /[*?!]/) print $i }' "$HOME/.ssh/config" |
+      while read -r host; do
+        echo "$host $(ssh -G "$host" 2>/dev/null | awk '$1 == "hostname" { print $2; exit }')"
+      done
+    ;;
   state)
     now=$(date +%s)
     for dir in "$root"/*/; do
@@ -62,5 +69,5 @@ case $1 in
       exit 1
     fi
     ;;
-  *) echo "usage: ctl.sh state|stop|connect|enable" >&2; exit 2 ;;
+  *) echo "usage: ctl.sh state|stop|connect|enable|routes" >&2; exit 2 ;;
 esac

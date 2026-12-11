@@ -84,6 +84,8 @@ async function directory(path, on) {
   return out;
 }
 
+// Images open in the image-view mod instead of the editor.
+const IMAGE = /\.(png|jpe?g|gif|webp|bmp|ico|tiff?|svg)$/i;
 const NOT_TEXT = /\.(aab|apk|ipa|jar|war|class|zip|gz|tgz|bz2|xz|7z|rar|tar|dmg|iso|exe|dll|so|dylib|bin|o|a|pyc|wasm|png|jpe?g|gif|webp|bmp|ico|icns|tiff?|heic|pdf|docx?|xlsx?|pptx?|mp[34]|mov|avi|mkv|wav|flac|ogg|ttf|otf|woff2?|eot|sqlite3?|db|keystore|jks|p12)$/i;
 // Exit 3: too large. Exit 4: binary content.
 const TEXT_CHECK = 'n=$(wc -c < "$1") || exit 2; [ "$n" -le 1048576 ] || exit 3; [ "$n" -eq 0 ] && exit 0; grep -Iq "" "$1" || exit 4';
@@ -220,7 +222,7 @@ export default class Files extends View {
     });
   }
 
-  // Opens the file in an editor tab, or goes to the tab that already has it.
+  // Opens the file in an editor or image tab, or goes to the tab that already has it.
   openFile(path, name, cx) {
     const file = under(this.root, path);
     const space = spaces().find(s => s.active);
@@ -228,11 +230,12 @@ export default class Files extends View {
     const key = `${space?.id}:${file}`;
     const tab = space?.tabs.find(t => t.id === opened[key]) ?? space?.tabs.find(t => t.name === name && opened[`tab:${t.id}`] === file);
     if (tab) { run("tab.select", { id: tab.id }); return; }
-    // Only files the editor can show get a tab: text, up to 1 MiB.
-    if (NOT_TEXT.test(name)) { cannotOpen(name, "It is not a text file."); return; }
     const on = this.on ?? null;
+    const picture = IMAGE.test(name);
+    // Besides images, only files the editor can show get a tab: text, up to 1 MiB.
+    if (!picture && NOT_TEXT.test(name)) { cannotOpen(name, "It is not a text file."); return; }
     cx.spawn(async () => {
-      try {
+      if (!picture) try {
         const r = await exec("sh", ["-c", TEXT_CHECK, "check", file], { on, timeout: 15000 });
         if (r.code === 3) return cannotOpen(name, "It is larger than 1 MB.");
         if (r.code === 4) return cannotOpen(name, "It is not a text file.");
@@ -241,7 +244,7 @@ export default class Files extends View {
         return cannotOpen(name, String(e.message ?? e));
       }
       const before = new Set(spaces().find(s => s.id === space?.id)?.tabs.map(t => t.id));
-      run("tab.new", { mod: "editor", props: { file, on }, name, space: space?.id });
+      run("tab.new", { mod: picture ? "image-view" : "editor", props: { file, on }, name, space: space?.id });
       this.pendingTab = { before, space: space?.id, file, until: Date.now() + 5000 };
     });
   }
@@ -333,13 +336,21 @@ export default class Files extends View {
   contextMenu(event, path, kind) {
     if (!this.root) return;
     const on = this.on ?? null;
-    const items = kind === "file" ? 3 : kind === "folder" ? 5 : 3;
+    const items = kind === "file" ? 3 : kind === "folder" ? 5 : 4;
     const height = 10 + 28 * (items + (on && kind !== "root" ? 1 : 0));
     openOverlay({ mod: "file-menu", kind: "popup", width: 190, height, at: event.position,
       props: { path: path ? under(this.root, path) : this.root, kind, on } });
   }
 
-  // The menu changed something on disk: reload now, and forget folders that moved or went.
+  // Files dragged in from this computer are uploaded into the folder they land on.
+  drop(event, folder, cx) {
+    cx.stop_propagation();
+    if (!this.root || !event.paths?.length) return;
+    openOverlay({ mod: "downloads", kind: "dialog", width: 480, height: 400,
+      props: { upload: { paths: event.paths, folder: folder ? under(this.root, folder) : this.root, on: this.on ?? null } } });
+  }
+
+  // The menu changed something on disk, or asked to refresh: reload now, and forget folders that moved or went.
   applyChanges() {
     const change = shared("files.changed");
     if (!change || change.at === this.seenChange) return;
@@ -354,7 +365,11 @@ export default class Files extends View {
         }
       }
     }
-    if (this.context) this.context.pollAt = 0;
+    if (this.context) {
+      this.context.pollAt = 0;
+      // Refresh also asks Git again instead of reusing a recent answer.
+      if (change.reload) this.context.catchUp = true;
+    }
   }
 
   toggle(path, cx) {
@@ -414,6 +429,8 @@ export default class Files extends View {
         .on_mouse_down("left", (e) => { this.press = { x: e.position.x, y: e.position.y, paths: this.dragged(path) }; })
         .on_mouse_down("right", (e, cx) => { cx.stop_propagation(); this.contextMenu(e, path, entry.dir ? "folder" : "file"); })
         .on_click((e, cx) => this.clickRow(e, path, entry, cx))
+        // Dropping on a file means "next to it".
+        .on_drop((e, cx) => this.drop(e, entry.dir ? path : prefix, cx))
         .child(entry.dir ? svg(`mods/project-files/chevron-${open ? "down" : "right"}.svg`).size(12).flex_none().text_color(t.dim) : div().w(12).flex_none())
         .child(svg(`mods/project-files/${entry.dir ? "folder" : "file"}.svg`).size(14).flex_none().text_color(current || parent ? t.accent : t.muted))
         .child(div().flex_1().min_w(0).truncate().when(current || parent, el => el.text_color(t.accent)).child(entry.name))
@@ -431,9 +448,11 @@ export default class Files extends View {
     const bare = props()?.bare === true;
     if (this.pickedRoot !== this.root) { this.pickedRoot = this.root; this.picked.clear(); this.anchor = null; }
     this.visible = [];
-    return v_flex().id("files").on_window_mouse_move((e) => this.dragMove(e)).on_window_mouse_up("left", () => this.dragEnd()).size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
+    return v_flex().id("files").on_drop((e, cx) => this.drop(e, "", cx)).on_window_mouse_move((e) => this.dragMove(e)).on_window_mouse_up("left", () => this.dragEnd()).size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
       .when(!bare, el => el.rounded(10).bg(t.background).border_1().border_color(t.border))
       .child(h_flex().h(bare ? 32 : 42).flex_none().px(14).gap(8).items_center()
+        // A long list leaves no empty space, so the header opens the same menu.
+        .on_mouse_down("right", (e) => this.contextMenu(e, "", "root"))
         .when(bare, el => el.text_size(12.5))
         .when(!bare, el => el.border_b(1).border_color(t.border))
         .when(Boolean(this.file), el => el.child(div().id("files-back").w(20).cursor_pointer().text_color(t.muted).on_click((_e, cx) => { this.show(null); cx.notify(); }).child("←")))

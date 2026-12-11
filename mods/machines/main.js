@@ -1,4 +1,4 @@
-// Machines dialog: status, Start, Stop, Connect, Rename and Remove for ssh machines.
+// Machines dialog: status, Start, Stop, Connect, Route, Rename and Remove for ssh machines.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { appHome, checking, closeOverlay, exec, hc, props, run, theme } from "herdr";
@@ -20,10 +20,19 @@ export default class Machines extends View {
     this.list = null;
     this.error = null;
     this.busy = {};
+    this.hosts = [];
+    this.ips = {};
     this.edit = null; // { name, action: "rename" | "remove" }
     this.input = InputState.new();
     this.input.on("submit", (_e, cx) => this.rename(cx));
     if (checking()) return;
+    cx.spawn(async (cx) => {
+      const r = await this.ctl(["routes"], 5000);
+      const lines = r.stdout.split("\n").filter(Boolean).map((line) => line.split(" "));
+      this.hosts = lines.map(([host]) => host);
+      this.ips = Object.fromEntries(lines);
+      cx.notify();
+    });
     this.load(cx);
     cx.timer.every(1000, (cx) => this.load(cx));
   }
@@ -98,6 +107,38 @@ export default class Machines extends View {
   enable(m, cx) {
     this.busy[m.name] = true;
     this.perform(cx, () => this.ctl(["enable", m.name, m.address]));
+  }
+
+  // Same machine, other way in: "local-rog-ssh" offers every "*-rog-ssh" host.
+  routes(m) {
+    const dash = m.address?.indexOf("-") ?? -1;
+    if (!m.gated || dash < 0) return [];
+    const suffix = m.address.slice(dash);
+    return this.hosts.filter((h) => h.endsWith(suffix));
+  }
+
+  switchRoute(m, host, cx) {
+    if (host === m.address || this.busy[m.name]) return;
+    this.busy[m.name] = true;
+    this.perform(cx, () => this.ctl(["enable", m.name, host]));
+  }
+
+  routeRow(m, routes) {
+    const t = theme();
+    return v_flex().gap(4)
+      .child(div().text_size(12).text_color(t.dim).child("Route"))
+      .children(routes.map((host) => {
+        const on = host === m.address;
+        const label = host.slice(0, host.indexOf("-"));
+        return h_flex().id(`mc-route-${m.name}-${host}`).h(28).px(10).gap(10).flex_none().rounded(7).items_center()
+          .cursor_pointer().text_size(12).border_1().border_color(on ? t.solid : t.border)
+          .when(on, (el) => el.bg(t.solid))
+          .text_color(on ? t.solid_foreground : t.foreground)
+          .hover((s) => (on ? s.opacity(0.9) : s.bg(t.hover)))
+          .on_click((_e, cx) => this.switchRoute(m, host, cx))
+          .child(div().w(70).flex_none().font_medium().child(label))
+          .child(div().flex_1().min_w(0).truncate().child(this.ips[host] ?? ""));
+      }));
   }
 
   rename(cx) {
@@ -202,6 +243,7 @@ export default class Machines extends View {
     const t = theme();
     const look = this.look(m);
     const done = Math.min(Math.max(m.trying, 0), LIMIT);
+    const routes = this.routes(m);
     return v_flex().flex_none().rounded(12).border_1().border_color(t.border).bg(t.background)
       .child(v_flex().p(14).gap(12)
         .child(h_flex().gap(12).items_center()
@@ -217,6 +259,7 @@ export default class Machines extends View {
                 .child(div().text_size(11).font_medium().text_color(look.color).child(look.badge))))
             .child(div().truncate().text_size(12).text_color(t.dim).child(m.address ?? "")))
           .child(this.actions(m)))
+        .when(routes.length > 1, (el) => el.child(this.routeRow(m, routes)))
         .child(div().text_size(12.5).line_height("18px").text_color(t.muted).child(look.text))
         .when(m.status === "connecting" && m.trying >= 0, (el) => el.child(h_flex().h(3).rounded_full().bg(t.hover)
           .child(div().h(3).flex_basis(0).flex_grow(done).rounded_full().bg(t.working))
