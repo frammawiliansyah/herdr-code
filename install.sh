@@ -4,7 +4,7 @@
 set -euo pipefail
 
 REPO=frammawiliansyah/herdr-code
-MODS="machines project-open sidebar-top ports project-files editor pane-header file-menu tab-menu project-tabs desktop downloads image-view confirm"
+MODS="machines project-open sidebar-top ports project-files editor pane-header file-menu tab-menu project-tabs desktop downloads image-view confirm qwen"
 DEST="$HOME/.config/herdr-app"
 export PATH="$HOME/.local/bin:$PATH"
 
@@ -59,6 +59,8 @@ if system == "Darwin":
     save["cmd-s"] = "editor.save"
 keys.setdefault("layout:projects", {})[sidebar] = "terminal"  # the sidebar stays open
 keys.setdefault("mod:editor", {}).update(save)
+qwen = "cmd-shift-a" if system == "Darwin" else "ctrl-shift-a"
+keys.setdefault("global", {})[qwen] = "layout.toggle:qwen-panel"  # shows or hides the Qwen Code panel
 json.dump(keys, open(path, "w"), indent=2)
 
 path = os.path.join(dest, "settings.json")
