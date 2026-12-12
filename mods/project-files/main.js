@@ -476,8 +476,12 @@ export default class Files extends View {
   }
 
   render(cx) {
-    if (key() !== this.context?.key) this.refresh(cx);
-    else this.refreshIfDue(cx);
+    // Asking for another render while rendering throws and the view flashes "could not be re-rendered"
+    // (seen when the window comes back to the front): the state is set before the tree is built below,
+    // so a notify here is not needed.
+    const quiet = new Proxy(cx, { get: (target, name) => (name === "notify" ? () => {} : typeof target[name] === "function" ? target[name].bind(target) : target[name]) });
+    if (key() !== this.context?.key) this.refresh(quiet);
+    else this.refreshIfDue(quiet);
     const t = theme();
     const font = this.code ? settings() : null;
     const bare = props()?.bare === true;
