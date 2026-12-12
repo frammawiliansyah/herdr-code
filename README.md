@@ -55,6 +55,20 @@ git push
 
 Check the diff before you push, because this repository is public.
 
+## Keeping the confirm dialog
+
+`confirm` is a mod that ships with Herdr. When the app starts, Herdr moves an
+edited shipped mod to `confirm-edited` and puts its own version back, so the
+dialog would turn plain after every restart. The `guard/` folder has a small
+watcher that puts our version back right after. It uses no CPU while idle.
+
+```sh
+sh guard/install-linux.sh   # systemd user units
+sh guard/install-macos.sh   # launchd agent
+```
+
+Run the script again after you change `mods/confirm/main.js`.
+
 ## What the installer changes
 
 It writes only inside `~/.config/herdr-app`, and also sets the app icon to your

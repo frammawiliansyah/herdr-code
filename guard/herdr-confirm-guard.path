@@ -1,0 +1,13 @@
+[Unit]
+Description=Watch the Herdr confirm dialog mod
+
+[Path]
+PathChanged=%h/.config/herdr-app/mods/confirm/main.js
+PathChanged=%h/.config/herdr-app/mods/confirm
+PathChanged=%h/.config/herdr-app/mods
+Unit=herdr-confirm-guard.service
+TriggerLimitIntervalSec=30
+TriggerLimitBurst=50
+
+[Install]
+WantedBy=default.target

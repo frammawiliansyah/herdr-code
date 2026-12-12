@@ -1,0 +1,11 @@
+[Unit]
+Description=Keep the Herdr confirm dialog mod
+StartLimitIntervalSec=60
+StartLimitBurst=30
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/libexec/herdr-confirm-guard.sh
+
+[Install]
+WantedBy=default.target
