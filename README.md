@@ -22,6 +22,7 @@ it and asks you to open it once and run the command again.
 * Files open in editor tabs. Ctrl+S saves, closing an unsaved file asks first, Markdown has a preview
 * Ctrl+S (Cmd+S on a Mac) saves every time, even with no changes, and always rewrites the same file in place, never a copy
 * New tab, then New file: an editor with no path. The first save asks for the full path including the file name (missing folders are created, `~` works, a name alone goes in the space's folder). It asks again before replacing an existing file, and refuses a file that is already open in another tab
+* Right-click a tab, then "Side by side with" another tab: the terminal of that tab moves in beside this one, and the other tab goes away. It works for tabs that hold a single terminal. "Separate splits into tabs" (on a tab with splits) gives every extra terminal its own tab again. The programs in the terminals keep running while they move.
 * Port forwarding from a remote machine over SSH
 * Start and Stop for remote machines. A connection attempt gives up after 30 seconds and waits for you to press Connect (Machine switcher, Manage machines)
 * Switch a remote machine between SSH routes, shown with their addresses. Routes are the hosts in `~/.ssh/config` that share an ending, such as `lan-box-ssh` and `cloud-box-ssh`
