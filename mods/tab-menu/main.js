@@ -68,8 +68,16 @@ export default class NewMenu extends View {
     const space = spaces().find(s => s.active);
     // Remote desktop: only for a remote machine, and only while no Desktop tab is open.
     const desktop = Boolean(space?.machine) && !panes().some(p => p.mod === "desktop");
-    return v_flex().id("tab-menu").w_full().h(desktop ? 176 : 145).bg(t.popover).p(5).text_size(12.8)
+    return v_flex().id("tab-menu").w_full().h(desktop ? 207 : 176).bg(t.popover).p(5).text_size(12.8)
       .child(this.row("terminal", svg("icons/shell.svg").size(14), "Terminal", () => run("tab.new", { space: space?.id }), shortcut("tab.new")))
+      .child(this.row("file", svg("mods/files/file.svg").size(14), "New file", () => {
+        // A name no other tab has, so the tab can be found again once the file gets its path.
+        const names = new Set((space?.tabs ?? []).map(x => x.name));
+        let n = 1;
+        while (names.has(`Untitled-${n}`)) n++;
+        const name = `Untitled-${n}`;
+        run("tab.new", { space: space?.id, mod: "editor", props: { untitled: name, dir: space?.folder ?? "", on: space?.machine ?? null }, name });
+      }, "No path yet"))
       .when(desktop, el => el.child(this.row("desktop", svg("mods/desktop/monitor.svg").size(14), "Desktop", () => {
         setShared("desktop.requested", Date.now());
         run("tab.new", { space: space?.id, mod: "desktop", props: { on: space?.machine }, name: "Desktop" });

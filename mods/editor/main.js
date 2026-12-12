@@ -1,11 +1,14 @@
 // A file editor in its own tab. props: { file: absolute path, on: machine or null }.
-// Ctrl+S (or Cmd+S) saves. Closing a tab with unsaved changes asks what to do;
+// Without a file (props { untitled: tab name, dir: folder }) it is a new file: the first
+// save asks for the full path, later saves go to that same path.
+// Ctrl+S (or Cmd+S) saves, every time, even when nothing changed, and always rewrites the
+// one file in place (never a copy). Closing a tab with unsaved changes asks what to do;
 // the text is kept as a draft until the person decides, so nothing is lost.
 // props { confirm: key } draws that question as a dialog.
 // The title row is drawn by the pane-header mod: this mod publishes its status in
 // shared "editor.status" and reads the Edit/Preview choice from "editor.preview".
 import { View, div } from "gpui-kit";
-import { v_flex, h_flex, Editor, EditorState, TextView } from "gpui-base";
+import { v_flex, h_flex, Editor, EditorState, TextView, InputState, Input } from "gpui-base";
 import { readTextFile, writeTextFile, exec, hc, run, spaces, shared, setShared, openOverlay, closeOverlay, props, theme, settings, appHome, nextCommand, checking } from "herdr";
 
 // Plain ssh machines, plus the ones routed through mods/machines/gate.sh.
@@ -40,11 +43,33 @@ async function writeFile(file, on, text) {
   if (r.code !== 0) throw new Error(r.stderr.trim() || "Could not save");
 }
 
+const clock = () => new Date().toTimeString().slice(0, 8);
+
+// An absolute path for what was typed: ~ and relative names resolve against the machine.
+async function resolvePath(typed, dir, on) {
+  let p = typed.trim();
+  if (!p || p.endsWith("/")) throw new Error("Type the file name too, for example " + (dir || "/path") + "/notes.txt");
+  if (p === "~" || p.startsWith("~/")) {
+    const r = await exec("sh", ["-c", 'printf %s "$HOME"'], { on, timeout: 15000 });
+    if (r.code !== 0 || !r.stdout) throw new Error("Cannot find the home folder");
+    p = r.stdout + p.slice(1);
+  } else if (!p.startsWith("/")) {
+    p = `${(dir || "").replace(/\/$/, "")}/${p}`;
+  }
+  return p.replace(/\/{2,}/g, "/");
+}
+
 export default class FileEditor extends View {
   init(_props, cx) {
     this.file = props()?.file ?? null;
     this.on = props()?.on ?? null;
-    this.key = `${this.on ?? ""}:${this.file}`;
+    // A new file has no path yet: the tab name stands in for it until the first save.
+    this.untitled = this.file ? null : props()?.untitled ?? null;
+    this.dir = props()?.dir ?? "";
+    this.key = this.file ? `${this.on ?? ""}:${this.file}` : `${this.on ?? ""}:untitled:${this.untitled}`;
+    this.asking = false;
+    this.pathInput = null;
+    this.overwrite = null;
     this.confirm = props()?.confirm ?? null;
     this.code = null;
     this.original = "";
@@ -55,10 +80,12 @@ export default class FileEditor extends View {
     this.error = null;
     // Markdown files can switch between the source and a rendered preview.
     this.markdown = MARKDOWN.test(this.file ?? "");
-    if (checking() || !this.file || this.confirm) return;
+    if (checking() || (!this.file && !this.untitled) || this.confirm) return;
     if (props()?.preview === true) setShared("editor.preview", { ...(shared("editor.preview") ?? {}), [this.key]: true });
     this.published = "";
-    this.load(cx);
+    this.pathInput = InputState.new({ placeholder: "/full/path/to/file.txt" });
+    this.pathInput.on("submit", (_e, cx) => this.saveAs(cx));
+    if (this.file) this.load(cx); else this.loadNew(cx);
     cx.spawn(async (cx) => {
       for (;;) {
         if ((await nextCommand()) === "save") this.save(cx);
@@ -68,7 +95,7 @@ export default class FileEditor extends View {
 
   // Updates the title row, then redraws.
   changed(cx) {
-    const text = this.error ?? (this.saving ? "Saving..." : this.dirty ? "Unsaved (Ctrl+S to save)" : this.message ?? "");
+    const text = this.error ?? (this.saving ? "Saving..." : this.dirty ? "Unsaved (Ctrl+S to save)" : this.message ?? (this.untitled ? "New file (Ctrl+S to save)" : ""));
     const value = text ? { text, error: Boolean(this.error) } : null;
     const next = JSON.stringify(value);
     if (next !== this.published) {
@@ -94,21 +121,9 @@ export default class FileEditor extends View {
         const draft = drafts()[this.key];
         const text = draft ? draft.text : disk;
         const t = theme();
-        const name = this.file.split("/").pop();
-        const ext = name.includes(".") ? name.split(".").pop() : "txt";
         this.original = draft ? draft.original : disk;
         this.dirty = text !== this.original;
-        this.code = EditorState.new({
-          language: LANG[ext] ?? ext,
-          value: text,
-          syntax: { keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3, number: t.ansi1, constant: t.ansi6 },
-        });
-        this.code.on("change", (_e, cx) => {
-          this.dirty = this.code.value() !== this.original;
-          this.message = null;
-          this.error = null;
-          this.changed(cx);
-        });
+        this.makeCode(text);
         if (draft) setDraft(this.key, null);
       } catch (e) {
         this.error = String(e.message ?? e);
@@ -117,10 +132,119 @@ export default class FileEditor extends View {
     });
   }
 
+  // The editor widget for this text, with the highlighting the file name asks for.
+  makeCode(text) {
+    const t = theme();
+    const name = this.file ? this.file.split("/").pop() : "";
+    const ext = name.includes(".") ? name.split(".").pop() : "txt";
+    this.code = EditorState.new({
+      language: LANG[ext] ?? ext,
+      value: text,
+      syntax: { keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3, number: t.ansi1, constant: t.ansi6 },
+    });
+    this.code.on("change", (_e, cx) => {
+      this.dirty = this.code.value() !== this.original;
+      this.message = null;
+      this.error = null;
+      this.changed(cx);
+    });
+  }
+
+  // A file that does not exist yet: starts empty, or with the draft that was kept.
+  loadNew(cx) {
+    const draft = drafts()[this.key];
+    this.original = "";
+    this.makeCode(draft ? draft.text : "");
+    this.dirty = Boolean(draft?.text);
+    if (draft) setDraft(this.key, null);
+    if (props()?.saveas) this.ask(cx);
+    this.changed(cx);
+  }
+
+  // Asks where to keep a new file: the folder it was made in, ready for the name.
+  ask(cx) {
+    this.asking = true;
+    this.error = null;
+    this.overwrite = null;
+    const start = this.dir ? `${this.dir.replace(/\/$/, "")}/` : "";
+    this.pathInput.set_value(start);
+    cx.notify();
+    cx.timer.after(80, () => { this.pathInput.focus(); this.pathInput.set_selected_range({ start: start.length, end: start.length }); });
+  }
+
+  cancelAsk(cx) {
+    this.asking = false;
+    this.error = null;
+    this.overwrite = null;
+    this.changed(cx);
+    cx.timer.after(50, () => this.code?.focus());
+  }
+
+  // The path was typed: check it, then write the new file and become that file.
+  saveAs(cx) {
+    if (!this.code || this.saving || !this.asking) return;
+    const typed = this.pathInput.value();
+    this.saving = true;
+    this.error = null;
+    this.changed(cx);
+    cx.spawn(async (cx) => {
+      try {
+        const file = await resolvePath(typed, this.dir, this.on);
+        // One tab per file: a path another tab already shows would leave two copies of it open.
+        const space = spaces().find((sp) => sp.tabs.some((t) => t.name === this.untitled));
+        const other = space?.tabs.find((t) => t.name !== this.untitled && shared("editor.tabs")?.[`${space.id}:${file}`] === t.id);
+        if (other) throw new Error("That file is already open in another tab. Close that tab or pick another name.");
+        // Never replace a file by accident: it asks once more when the path is taken.
+        const existing = await readTextFile(file, { on: this.on });
+        if (existing !== null && this.overwrite !== file) {
+          this.overwrite = file;
+          throw new Error("That file already exists. Press Save again to replace it.");
+        }
+        const text = this.code.value();
+        await writeFile(file, this.on, text);
+        this.becomes(file, text);
+        this.message = `Saved ${clock()}`;
+      } catch (e) {
+        this.error = String(e.message ?? e);
+      }
+      this.saving = false;
+      this.changed(cx);
+    });
+  }
+
+  // The new file now has a path: the tab, the Files panel and the header all follow it.
+  becomes(file, text) {
+    const old = this.key, tabName = this.untitled, name = file.split("/").pop();
+    this.publish(null);
+    this.file = file;
+    this.untitled = null;
+    this.asking = false;
+    this.overwrite = null;
+    this.original = text;
+    this.dirty = false;
+    this.stale = false;
+    this.key = `${this.on ?? ""}:${file}`;
+    this.markdown = MARKDOWN.test(file);
+    this.published = "";
+    // The language follows the new name.
+    const cursor = this.code.selected_range();
+    this.makeCode(text);
+    this.code.set_selected_range(cursor);
+    const space = spaces().find((s) => s.tabs.some((t) => t.name === tabName));
+    const tab = space?.tabs.find((t) => t.name === tabName);
+    if (tab) {
+      setShared("editor.tabs", { ...(shared("editor.tabs") ?? {}), [`${space.id}:${file}`]: tab.id });
+      run("tab.rename", { id: tab.id, name });
+    }
+    setDraft(old, null);
+  }
+
   save(cx) {
     if (!this.code || this.saving) return;
+    // A file with no path yet asks for one first.
+    if (!this.file) return this.asking ? this.saveAs(cx) : this.ask(cx);
     const text = this.code.value();
-    if (text === this.original) return;
+    // No "nothing changed" shortcut: saving again just writes the same file again.
     this.saving = true;
     this.error = null;
     this.message = null;
@@ -129,7 +253,7 @@ export default class FileEditor extends View {
       try {
         // Someone else (an agent, git) may have changed it since it was opened.
         const current = await readTextFile(this.file, { on: this.on });
-        if (current !== this.original && !this.stale) {
+        if (current !== this.original && current !== text && !this.stale) {
           this.stale = true;
           throw new Error("File changed on disk. Press Ctrl+S again to overwrite.");
         }
@@ -137,7 +261,7 @@ export default class FileEditor extends View {
         this.original = text;
         this.stale = false;
         this.dirty = this.code.value() !== text;
-        this.message = "Saved";
+        this.message = `Saved ${clock()}`;
       } catch (e) {
         this.error = String(e.message ?? e);
       }
@@ -180,7 +304,7 @@ export default class FileEditor extends View {
       original: this.original,
       space: spaces().find((s) => s.active)?.id ?? null,
     });
-    openOverlay({ mod: "editor", kind: "dialog", width: 420, height: 170, props: { confirm: this.key, file: this.file, on: this.on } });
+    openOverlay({ mod: "editor", kind: "dialog", width: 420, height: 170, props: { confirm: this.key, file: this.file, untitled: this.untitled, dir: this.dir, on: this.on } });
   }
 
   dismiss() {
@@ -192,6 +316,13 @@ export default class FileEditor extends View {
   confirmSave(cx) {
     const draft = drafts()[this.confirm];
     if (!draft) return this.dismiss();
+    if (!this.file) {
+      // A new file needs its path: the tab comes back with the question open.
+      const space = spaces().some((s) => s.id === draft.space) ? draft.space : undefined;
+      this.dismiss();
+      this.reopenTab(space, true);
+      return;
+    }
     if (this.saving) return;
     this.saving = true;
     this.error = null;
@@ -214,11 +345,16 @@ export default class FileEditor extends View {
     });
   }
 
+  // Brings the tab back (a new file keeps its name, so its draft is found again).
+  reopenTab(space, saveas) {
+    run("tab.new", { mod: "editor", props: { file: this.file, untitled: this.untitled, dir: this.dir, on: this.on, saveas }, name: this.file ? this.file.split("/").pop() : this.untitled, space });
+  }
+
   reopen() {
     const draft = drafts()[this.confirm];
     this.dismiss();
     const space = spaces().some((s) => s.id === draft?.space) ? draft.space : undefined;
-    run("tab.new", { mod: "editor", props: { file: this.file, on: this.on }, name: this.file.split("/").pop(), space });
+    this.reopenTab(space, false);
   }
 
   dialogButton(id, label, primary, onClick) {
@@ -237,7 +373,7 @@ export default class FileEditor extends View {
     return v_flex().size_full().p(18).gap(8).justify_between().bg(t.popover).text_size(13)
       .child(v_flex().gap(6)
         .child(div().text_size(15).font_semibold().text_color(t.foreground)
-          .child(`Save changes to ${this.file.split("/").pop()}?`))
+          .child(`Save changes to ${this.file ? this.file.split("/").pop() : this.untitled}?`))
         .child(div().text_color(this.error ? t.blocked : t.dim)
           .child(this.error ?? "Your changes will be lost if you don't save them.")))
       .child(h_flex().gap(8)
@@ -247,7 +383,19 @@ export default class FileEditor extends View {
         }))
         .child(div().flex_1())
         .child(this.dialogButton("ed-cancel", "Cancel", false, () => this.reopen()))
-        .child(this.dialogButton("ed-confirm", this.saving ? "Saving..." : "Save", true, (_e, cx) => this.confirmSave(cx))));
+        .child(this.dialogButton("ed-confirm", this.saving ? "Saving..." : this.file ? "Save" : "Save as...", true, (_e, cx) => this.confirmSave(cx))));
+  }
+
+  // The question for a new file: where to keep it, with its file name.
+  askBar(t) {
+    return v_flex().flex_none().px(14).py(10).gap(6).bg(t.popover).border_b(1).border_color(t.border).text_size(12.5)
+      .on_key_down((e, cx) => { if (e.key === "escape") { this.cancelAsk(cx); cx.stop_propagation(); } })
+      .child(div().text_color(t.dim).child("Save as: the full path, including the file name. Missing folders are created."))
+      .child(h_flex().gap(8).items_center()
+        .child(Input.new(this.pathInput).flex_1().min_w(0).h(28).px(9).rounded(6).border_1().border_color(t.accent).text_color(t.foreground))
+        .child(this.dialogButton("ed-ask-cancel", "Cancel", false, (_e, cx) => this.cancelAsk(cx)))
+        .child(this.dialogButton("ed-ask-save", this.saving ? "Saving..." : "Save", true, (_e, cx) => this.saveAs(cx))))
+      .when(Boolean(this.error), (el) => el.child(div().text_color(t.blocked).child(this.error)));
   }
 
   // Renders what is in the editor now, saved or not.
@@ -263,12 +411,13 @@ export default class FileEditor extends View {
     if (this.confirm) return this.dialog();
     if (!this.code) {
       return div().size_full().p(16).bg(t.background).text_size(13).text_color(this.error ? t.blocked : t.dim)
-        .child(this.error ?? (this.file ? "Loading file..." : "No file"));
+        .child(this.error ?? (this.file || this.untitled ? "Loading file..." : "No file"));
     }
     const font = settings();
     const preview = this.markdown && shared("editor.preview")?.[this.key] === true;
     return v_flex().id("ed-root").size_full().min_h(0).bg(t.background)
       .on_window_mouse_up("left", (e, cx) => this.dropPaths(e, cx))
+      .when(this.asking, (el) => el.child(this.askBar(t, font)))
       .child(preview
         ? this.previewPane()
         : Editor.new(this.code).font_family(font.font_family).text_size(font.font_size).flex_1().min_h(0));

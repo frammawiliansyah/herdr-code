@@ -45,7 +45,9 @@ function editorFile(p) {
     const named = mine.filter(([f]) => f.split("/").pop() === tab.name);
     if (named.length === 1) file = named[0][0];
   }
-  return { file: file ?? null, name: file ? file.split("/").pop() : tab.name, key: file ? `${space.machine ?? ""}:${file}` : null };
+  // A new file with no path yet is keyed by its tab name (see the editor mod).
+  const fresh = !file && p.mod === "editor" && /^Untitled-\d+$/.test(tab.name);
+  return { file: file ?? null, name: file ? file.split("/").pop() : tab.name, key: file ? `${space.machine ?? ""}:${file}` : fresh ? `${space.machine ?? ""}:untitled:${tab.name}` : null };
 }
 
 export default class Pane extends View {
