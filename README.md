@@ -34,24 +34,6 @@ it and asks you to open it once and run the command again.
 * Remote Desktop from the new tab menu, through Apache Guacamole on port 8082 of the remote machine, forwarded over SSH
 * Dark theme
 
-## Qwen Code panel
-
-A chat with [Qwen Code](https://github.com/QwenLM/qwen-code) on the right, in the style of the agent in Cursor.
-Ctrl+Shift+A (Cmd+Shift+A on a Mac) shows or hides the panel, there is no button.
-
-* The answer streams in as Markdown. What the agent reads, edits and runs shows as short steps: open one to see the
-  output or the diff of an edit. "Thought" steps hold its reasoning. When it changes files, the answer ends with a list
-  of them with their line counts, and a click opens the file in an editor tab.
-* Type `@`, or click the `@` button, to pick a file of the project to add to the message (arrows and Enter, or a click).
-  The file list is loaded once per folder, so the suggestions follow what you type at once.
-* The model button in the message box lists the models from the qwen settings of that machine (what `/models` shows) with a short note on each: context size, thinking and images. Auto is the default. For models
-  that have thinking tiers, a range under the list sets the effort (low to the highest tier) for the next messages.
-* Each space has its own chat and the chat comes back after a restart. History lists the earlier ones.
-* Qwen runs on the machine of the shown space, in its folder, so it works on remote machines too. It has full access: it
-  edits files and runs commands without asking, so open it only in a project where that is fine.
-* It uses the login and settings `qwen` already has on that machine (including `~/.shellenv`). Nothing is stored by this
-  mod. Chats are kept in `~/.herdr-qwen` on that machine, and a turn keeps running when the panel or the app is closed.
-
 ## Remote machines
 
 Machines are personal, so they are not part of this repository. Add yours with:

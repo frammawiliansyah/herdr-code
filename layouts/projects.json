@@ -405,28 +405,6 @@
                     1,
                     0
                   ]
-                },
-                {
-                  "id": "qwen-panel",
-                  "type": "column",
-                  "children": [
-                    {
-                      "id": "qwen",
-                      "type": "block",
-                      "content": {
-                        "mod": "qwen"
-                      }
-                    }
-                  ],
-                  "size": {
-                    "px": 400
-                  },
-                  "min": 320,
-                  "max": 900,
-                  "padding": [
-                    1,
-                    0
-                  ]
                 }
               ],
               "background": "background",
