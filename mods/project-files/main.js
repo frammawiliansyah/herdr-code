@@ -7,6 +7,27 @@ import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, setting
 // The panels share data in one VM, but their host tasks belong to separate copies.
 const scans = globalThis[Symbol.for("herdr.repoStatus.v2")] ??= new Map();
 
+// The last finished listing of each project, so a project opens with its old list
+// while the new one loads. One entry per project name; the oldest are dropped.
+const listings = globalThis[Symbol.for("herdr.projectFiles.listings")] ??= new Map();
+const MAX_LISTINGS = 20;
+const projectName = (cwd) => cwd?.split(/[\\/]/).filter(Boolean).pop() ?? null;
+// A folder is kept as soon as it is listed, even if the user has already moved on.
+function rememberFolder(name, path, list) {
+  if (!name) return;
+  const old = listings.get(name) ?? { entries: new Map(), marks: {}, folders: new Set(), limited: false };
+  old.entries.set(path, list);
+  listings.delete(name);
+  listings.set(name, old);
+  while (listings.size > MAX_LISTINGS) listings.delete(listings.keys().next().value);
+}
+function rememberListing(name, entries, marks, folders, limited) {
+  if (!name) return;
+  listings.delete(name);
+  listings.set(name, { entries: new Map(entries), marks, folders: new Set(folders), limited });
+  while (listings.size > MAX_LISTINGS) listings.delete(listings.keys().next().value);
+}
+
 async function repoStatus(root, on, { after, visiting, urgent, allowInactive }, cx, current) {
   const repo = JSON.stringify([on, root]), now = Date.now();
   for (const [key, scan] of scans) {
@@ -111,7 +132,10 @@ export default class Files extends View {
     if (refocused && (context.dirtyAt || !context.watch)) context.catchUp = true;
     if (!active || this.loading) return;
     const now = Date.now();
-    if (context.catchUp || (context.dirtyAt && now >= context.watchAt) || now >= context.pollAt) this.refresh(cx);
+    if (context.catchUp || (context.dirtyAt && now >= context.watchAt) || now >= context.pollAt) {
+      this.refresh(cx);
+      if (this.loading && this.stale) cx.notify();
+    }
   }
 
   watch(root, context, cx) {
@@ -142,6 +166,7 @@ export default class Files extends View {
   async loadFolder(path, context) {
     const { on, cwd: root } = context;
     const entries = await directory(path ? under(root, path) : root, on);
+    rememberFolder(projectName(root), path, entries.slice(0, PER_FOLDER).sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name)));
     if (!this.current(context) || (path && !this.folders.has(path))) return;
     const used = [...this.entries.entries()].filter(([p]) => p !== path).reduce((n, [, e]) => n + e.length, 0);
     this.entries.set(path, entries.slice(0, Math.max(0, Math.min(PER_FOLDER, TOTAL - used))).sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name)));
@@ -160,6 +185,12 @@ export default class Files extends View {
       this.context = { key: next, cwd, on, dirtyAt: 0 }; this.root = cwd; this.on = on; this.entries = new Map(); this.folders = new Set(saved?.folders);
       this.pending = new Set(); this.marks = {}; this.show(null); this.error = null; this.limited = false;
       this.loading = false;
+      // Show the last listing of this project at once; the load below replaces it.
+      const old = listings.get(projectName(cwd));
+      if (old) {
+        this.entries = new Map(old.entries); this.marks = old.marks; this.limited = old.limited;
+        if (!saved) this.folders = new Set(old.folders);
+      }
       if (saved?.file) this.show(saved.file, cx);
     }
     const context = this.context;
@@ -181,6 +212,8 @@ export default class Files extends View {
     context.catchUp = false;
     context.pollAt = context.watchAt = now + 10000;
     this.loading = true;
+    // The spinner is for opening a project or a manual refresh, not for the quiet background checks.
+    this.stale = request.urgent;
     this.limited = false;
     cx.spawn(async cx => {
       try {
@@ -214,9 +247,10 @@ export default class Files extends View {
         if (!this.current(context)) return;
         if (context.dirtyAt <= covered) context.dirtyAt = 0;
         this.marks = marks; this.error = null;
+        rememberListing(projectName(cwd), this.entries, this.marks, this.folders, this.limited);
       } catch (e) { if (this.current(context)) this.error = String(e); }
       finally {
-        if (this.context === context) this.loading = false;
+        if (this.context === context) { this.loading = false; this.stale = false; }
         cx.notify();
       }
     });
@@ -457,7 +491,9 @@ export default class Files extends View {
         .when(bare, el => el.text_size(12.5))
         .when(!bare, el => el.border_b(1).border_color(t.border))
         .when(Boolean(this.file), el => el.child(div().id("files-back").w(20).cursor_pointer().text_color(t.muted).on_click((_e, cx) => { this.show(null); cx.notify(); }).child("←")))
-        .child((bare ? div().font_medium() : div().font_semibold()).child("Files"))
+        .child(h_flex().gap(6).items_center().flex_none()
+          .child((bare ? div().font_medium() : div().font_semibold()).child("Files"))
+          .when(this.loading && this.stale && !this.file, el => el.child(svg("mods/workspace-chrome/spinner.svg").size(11).flex_none().text_color(t.dim).spin(900))))
         .child(div().flex_1().min_w(0).truncate().text_right().text_size(bare ? 12.5 : 12).text_color(t.dim).child(this.file ?? this.root?.split(/[\\/]/).pop() ?? "")))
       .when(!this.file, el => el.child(v_flex().id("files-tree").on_mouse_down("right", (e) => this.contextMenu(e, "", "root")).flex_1().min_h(0).overflow_y_scrollbar().p(6).children(this.rows("", 0, [], t))
         .when(Boolean(this.error) || !this.entries.get("")?.length, el => el.child(div().p(8).text_size(12).text_color(t.dim).child(this.error || (this.loading ? "Loading files..." : this.root ? "No files" : "No folder"))))
