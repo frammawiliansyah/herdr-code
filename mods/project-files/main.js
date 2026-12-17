@@ -109,7 +109,7 @@ async function directory(path, on) {
 const IMAGE = /\.(png|jpe?g|gif|webp|bmp|ico|tiff?|svg)$/i;
 const NOT_TEXT = /\.(aab|apk|ipa|jar|war|class|zip|gz|tgz|bz2|xz|7z|rar|tar|dmg|iso|exe|dll|so|dylib|bin|o|a|pyc|wasm|png|jpe?g|gif|webp|bmp|ico|icns|tiff?|heic|pdf|docx?|xlsx?|pptx?|mp[34]|mov|avi|mkv|wav|flac|ogg|ttf|otf|woff2?|eot|sqlite3?|db|keystore|jks|p12)$/i;
 // Exit 3: too large. Exit 4: binary content.
-const TEXT_CHECK = 'n=$(wc -c < "$1") || exit 2; [ "$n" -le 1048576 ] || exit 3; [ "$n" -eq 0 ] && exit 0; grep -Iq "" "$1" || exit 4';
+const TEXT_CHECK = 'n=$(wc -c < "$1") || exit 2; [ "$n" -le 5242880 ] || exit 3; [ "$n" -eq 0 ] && exit 0; grep -Iq "" "$1" || exit 4';
 const cannotOpen = (name, reason) => notify({ title: `Can't open ${name}`, body: reason });
 
 export default class Files extends View {
@@ -266,12 +266,12 @@ export default class Files extends View {
     if (tab) { run("tab.select", { id: tab.id }); return; }
     const on = this.on ?? null;
     const picture = IMAGE.test(name);
-    // Besides images, only files the editor can show get a tab: text, up to 1 MiB.
+    // Besides images, only files the editor can show get a tab: text, up to 5 MiB.
     if (!picture && NOT_TEXT.test(name)) { cannotOpen(name, "It is not a text file."); return; }
     cx.spawn(async () => {
       if (!picture) try {
         const r = await exec("sh", ["-c", TEXT_CHECK, "check", file], { on, timeout: 15000 });
-        if (r.code === 3) return cannotOpen(name, "It is larger than 1 MB.");
+        if (r.code === 3) return cannotOpen(name, "It is larger than 5 MB.");
         if (r.code === 4) return cannotOpen(name, "It is not a text file.");
         if (r.code !== 0) return cannotOpen(name, "It cannot be read.");
       } catch (e) {

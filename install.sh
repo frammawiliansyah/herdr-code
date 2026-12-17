@@ -54,9 +54,10 @@ dest, system = sys.argv[1], sys.argv[2]
 path = os.path.join(dest, "keys.json")
 keys = json.load(open(path))
 sidebar = "cmd-b" if system == "Darwin" else "ctrl-shift-b"
-save = {"ctrl-s": "editor.save"}
+save = {"ctrl-s": "editor.save", "ctrl-d": "editor.select_next"}
 if system == "Darwin":
     save["cmd-s"] = "editor.save"
+    save["cmd-d"] = "editor.select_next"
 keys.setdefault("layout:projects", {})[sidebar] = "terminal"  # the sidebar stays open
 keys.setdefault("mod:editor", {}).update(save)
 json.dump(keys, open(path, "w"), indent=2)

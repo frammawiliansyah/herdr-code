@@ -9,7 +9,7 @@
 // shared "editor.status" and reads the Edit/Preview choice from "editor.preview".
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, TextView, InputState, Input } from "gpui-base";
-import { readTextFile, writeTextFile, exec, hc, run, spaces, shared, setShared, openOverlay, closeOverlay, props, theme, settings, appHome, nextCommand, checking } from "herdr";
+import { writeTextFile, exec, hc, run, spaces, shared, setShared, openOverlay, closeOverlay, props, theme, settings, appHome, nextCommand, checking } from "herdr";
 
 // Plain ssh machines, plus the ones routed through mods/machines/gate.sh.
 function sshAddress(m) {
@@ -28,6 +28,14 @@ function setDraft(key, draft) {
   if (draft) all[key] = draft;
   else delete all[key];
   setShared("editor.drafts", all);
+}
+
+// Herdr's own file read stops at 1 MiB, so the text comes through cat (up to 8 MiB), on this computer or the machine.
+async function readText(file, { on } = {}) {
+  const r = await exec("sh", ["-c", '[ -e "$1" ] || exit 44; cat -- "$1"', "read", file], { on, timeout: 30000 });
+  if (r.code === 44) return null;
+  if (r.code !== 0) throw new Error(r.stderr.trim() || "Cannot read this file");
+  return r.stdout;
 }
 
 async function writeFile(file, on, text) {
@@ -69,6 +77,8 @@ export default class FileEditor extends View {
     this.key = this.file ? `${this.on ?? ""}:${this.file}` : `${this.on ?? ""}:untitled:${this.untitled}`;
     this.asking = false;
     this.pathInput = null;
+    this.findInput = null;
+    this.find = null;
     this.overwrite = null;
     this.confirm = props()?.confirm ?? null;
     this.code = null;
@@ -85,10 +95,14 @@ export default class FileEditor extends View {
     this.published = "";
     this.pathInput = InputState.new({ placeholder: "/full/path/to/file.txt" });
     this.pathInput.on("submit", (_e, cx) => this.saveAs(cx));
+    this.findInput = InputState.new({ placeholder: "Replace with" });
+    this.findInput.on("submit", (_e, cx) => this.replaceMarked(cx));
     if (this.file) this.load(cx); else this.loadNew(cx);
     cx.spawn(async (cx) => {
       for (;;) {
-        if ((await nextCommand()) === "save") this.save(cx);
+        const command = await nextCommand();
+        if (command === "save") this.save(cx);
+        if (command === "select_next") this.selectNext(cx);
       }
     });
   }
@@ -115,7 +129,7 @@ export default class FileEditor extends View {
   load(cx) {
     cx.spawn(async (cx) => {
       try {
-        const disk = await readTextFile(this.file, { on: this.on });
+        const disk = await readText(this.file, { on: this.on });
         if (disk === null) throw new Error("This file no longer exists");
         if (disk.includes("\0")) throw new Error("Binary file, cannot be edited");
         const draft = drafts()[this.key];
@@ -143,6 +157,8 @@ export default class FileEditor extends View {
       syntax: { keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3, number: t.ansi1, constant: t.ansi6 },
     });
     this.code.on("change", (_e, cx) => {
+      // The marked places moved with the text, so they are forgotten.
+      this.find = null;
       this.dirty = this.code.value() !== this.original;
       this.message = null;
       this.error = null;
@@ -195,7 +211,7 @@ export default class FileEditor extends View {
         const other = space?.tabs.find((t) => t.name !== this.untitled && shared("editor.tabs")?.[`${space.id}:${file}`] === t.id);
         if (other) throw new Error("That file is already open in another tab. Close that tab or pick another name.");
         // Never replace a file by accident: it asks once more when the path is taken.
-        const existing = await readTextFile(file, { on: this.on });
+        const existing = await readText(file, { on: this.on });
         if (existing !== null && this.overwrite !== file) {
           this.overwrite = file;
           throw new Error("That file already exists. Press Save again to replace it.");
@@ -252,7 +268,7 @@ export default class FileEditor extends View {
     cx.spawn(async (cx) => {
       try {
         // Someone else (an agent, git) may have changed it since it was opened.
-        const current = await readTextFile(this.file, { on: this.on });
+        const current = await readText(this.file, { on: this.on });
         if (current !== this.original && current !== text && !this.stale) {
           this.stale = true;
           throw new Error("File changed on disk. Press Ctrl+S again to overwrite.");
@@ -294,6 +310,105 @@ export default class FileEditor extends View {
     this.changed(cx);
   }
 
+  // Ctrl+D: the editor has one cursor, so the matches are marked one by one and then replaced
+  // together from the bar. The first press on a plain cursor only takes the word under it.
+  selectNext(cx) {
+    if (!this.code || (this.markdown && shared("editor.preview")?.[this.key] === true)) return;
+    const value = this.code.value();
+    if (!this.find) {
+      let { start, end } = this.code.selected_range();
+      const word = start === end;
+      if (word) {
+        const letter = /[\p{L}\p{N}_]/u;
+        while (start > 0 && letter.test(value[start - 1])) start--;
+        while (end < value.length && letter.test(value[end])) end++;
+        if (start === end) return;
+      }
+      this.find = { term: value.slice(start, end), word, marks: [start], last: start };
+      this.findInput.set_value(this.find.term);
+      this.findInput.set_selected_range({ start: 0, end: this.find.term.length });
+      if (!word) this.markAfter();
+    } else {
+      this.markAfter();
+    }
+    const { last, term } = this.find;
+    this.code.set_selected_range({ start: last, end: last + term.length });
+    this.findInput.focus();
+    cx.notify();
+  }
+
+  // Every place the marked text occurs. A marked word only matches whole words.
+  matches() {
+    const { term, word } = this.find, value = this.code.value(), out = [];
+    const letter = /[\p{L}\p{N}_]/u;
+    for (let i = value.indexOf(term); i >= 0; i = value.indexOf(term, i + term.length)) {
+      if (word && (letter.test(value[i - 1] ?? "") || letter.test(value[i + term.length] ?? ""))) continue;
+      out.push(i);
+    }
+    return out;
+  }
+
+  markAfter() {
+    const { term, marks, last } = this.find;
+    const free = this.matches().filter((i) => !marks.some((m) => i < m + term.length && m < i + term.length));
+    const next = free.find((i) => i > last) ?? free[0];
+    if (next === undefined) return;
+    marks.push(next);
+    this.find.last = next;
+  }
+
+  markAll(cx) {
+    const { term, marks } = this.find;
+    for (const i of this.matches()) if (!marks.some((m) => i < m + term.length && m < i + term.length)) marks.push(i);
+    this.findInput.focus();
+    cx.notify();
+  }
+
+  // One edit from the first mark to the last, so one undo takes all of it back.
+  replaceMarked(cx) {
+    if (!this.find) return;
+    const { term, marks } = this.find, value = this.code.value(), next = this.findInput.value();
+    const sorted = [...marks].sort((a, b) => a - b);
+    const start = sorted[0], end = sorted[sorted.length - 1] + term.length;
+    let text = "", at = start;
+    for (const mark of sorted) {
+      text += value.slice(at, mark) + next;
+      at = mark + term.length;
+    }
+    this.find = null;
+    this.code.set_selected_range({ start, end });
+    this.code.replace(text);
+    this.code.focus();
+    this.dirty = this.code.value() !== this.original;
+    this.message = null;
+    this.error = null;
+    this.changed(cx);
+  }
+
+  cancelFind(cx) {
+    this.find = null;
+    this.code?.focus();
+    cx.notify();
+  }
+
+  // The editor does not draw the marks while the bar has the keyboard, so the bar names their lines.
+  markedLines() {
+    const value = this.code.value();
+    const lines = [...new Set([...this.find.marks].sort((a, b) => a - b).map((i) => value.slice(0, i).split("\n").length))];
+    return lines.length > 12 ? `${lines.slice(0, 12).join(", ")} and more` : lines.join(", ");
+  }
+
+  findBar(t) {
+    const total = this.matches().length;
+    return h_flex().flex_none().px(14).py(8).gap(8).items_center().bg(t.popover).border_b(1).border_color(t.border).text_size(12.5)
+      .on_key_down((e, cx) => { if (e.key === "escape") { this.cancelFind(cx); cx.stop_propagation(); } })
+      .child(div().flex_none().text_color(t.dim).child(`${this.find.marks.length} of ${total} selected, line ${this.markedLines()}`))
+      .child(Input.new(this.findInput).flex_1().min_w(0).h(28).px(9).rounded(6).border_1().border_color(t.accent).text_color(t.foreground))
+      .child(this.dialogButton("ed-find-all", "Select all", false, (_e, cx) => this.markAll(cx)))
+      .child(this.dialogButton("ed-find-cancel", "Cancel", false, (_e, cx) => this.cancelFind(cx)))
+      .child(this.dialogButton("ed-find-replace", "Replace", true, (_e, cx) => this.replaceMarked(cx)));
+  }
+
   // The tab is going away. Keep unsaved text and ask about it.
   close() {
     if (!this.code) return;
@@ -329,7 +444,7 @@ export default class FileEditor extends View {
     cx.notify();
     cx.spawn(async (cx) => {
       try {
-        const current = await readTextFile(this.file, { on: this.on });
+        const current = await readText(this.file, { on: this.on });
         if (current !== draft.original && !this.stale) {
           this.stale = true;
           throw new Error("File changed on disk. Click Save again to overwrite.");
@@ -418,6 +533,7 @@ export default class FileEditor extends View {
     return v_flex().id("ed-root").size_full().min_h(0).bg(t.background)
       .on_window_mouse_up("left", (e, cx) => this.dropPaths(e, cx))
       .when(this.asking, (el) => el.child(this.askBar(t, font)))
+      .when(Boolean(this.find) && !preview, (el) => el.child(this.findBar(t)))
       .child(preview
         ? this.previewPane()
         : Editor.new(this.code).font_family(font.font_family).text_size(font.font_size).flex_1().min_h(0));
