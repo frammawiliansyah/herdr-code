@@ -23,14 +23,21 @@ export default class SheetSide extends View {
       this.seen = new Set(); // machines that have been connected at least once
       if (persist) {
         this.checkMachines(cx);
-        cx.timer.every(1500, cx => { if (window()?.visible) this.checkMachines(cx); });
+        cx.timer.every(1500, cx => { if (window()?.visible && this.checkDue()) this.checkMachines(cx); });
       }
     }
+  }
+
+  // Every tick while a machine is connecting, else every 10s: each check starts two processes.
+  checkDue() {
+    const settled = ["connected", "needs_login", "stopped", "paused"];
+    return [...this.states.values()].some(state => !settled.includes(state)) || Date.now() - this.checkedAt >= 10000;
   }
 
   checkMachines(cx) {
     if (this.checkingMachines) return;
     this.checkingMachines = true;
+    this.checkedAt = Date.now();
     cx.spawn(async cx => {
       try {
         const ctl = `${appHome()}/mods/machines/ctl.sh`;
