@@ -79,6 +79,8 @@ const key = () => JSON.stringify(location());
 const under = (root, path) => `${root.endsWith("/") ? root : root + "/"}${path}`;
 const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", toml: "yaml", jsonc: "json", svelte: "html", vue: "html" };
 const PER_FOLDER = 500, TOTAL = 5000;
+// Rows added to the tree per step, so a long list shows up bit by bit.
+const BATCH = 100;
 
 async function directory(path, on) {
   const windowsDirectory = async () => {
@@ -117,6 +119,7 @@ export default class Files extends View {
     this.saved = new Map();
     this.picked = new Set(); this.visible = []; this.anchor = null; this.press = null; this.dragging = false;
     this.entries = new Map(); this.folders = new Set(); this.pending = new Set(); this.marks = {};
+    this.limit = BATCH; this.growing = false;
     this.refresh(cx);
     cx.timer.every(500, cx => this.refreshIfDue(cx));
   }
@@ -447,12 +450,23 @@ export default class Files extends View {
     });
   }
 
-  rows(prefix, depth, out, t) {
-    if (out.length >= TOTAL || depth > 40) return out;
+  // Draws the next batch after this one is on screen.
+  grow(count, cx) {
+    if (this.growing || count < this.limit || this.limit >= TOTAL) return;
+    this.growing = true;
+    cx.spawn(async cx => {
+      await cx.sleep(30);
+      this.growing = false;
+      this.limit += BATCH;
+      cx.notify();
+    });
+  }
+
+  rows(prefix, depth, out, t, active) {
+    if (out.length >= this.limit || depth > 40) return out;
     for (const entry of this.entries.get(prefix) ?? []) {
-      if (out.length >= TOTAL) break;
+      if (out.length >= this.limit) break;
       const path = prefix ? `${prefix}/${entry.name}` : entry.name, open = this.folders.has(path), mark = this.marks[under(this.root, path)];
-      const active = this.activeFile();
       const current = !entry.dir && path === active, parent = entry.dir && Boolean(active?.startsWith(`${path}/`));
       this.visible.push(path);
       const picked = this.picked.has(path);
@@ -470,7 +484,7 @@ export default class Files extends View {
         .child(svg(`mods/project-files/${entry.dir ? "folder" : "file"}.svg`).size(14).flex_none().text_color(current || parent ? t.accent : t.muted))
         .child(div().flex_1().min_w(0).truncate().when(current || parent, el => el.text_color(t.accent)).child(entry.name))
         .when(Boolean(mark), el => el.child(div().text_size(11).text_color(mark === "A" ? t.ansi2 : mark === "D" || mark === "U" ? t.ansi1 : t.blocked).child(mark))));
-      if (entry.dir && open) this.rows(path, depth + 1, out, t);
+      if (entry.dir && open) this.rows(path, depth + 1, out, t, active);
     }
     return out;
   }
@@ -485,8 +499,10 @@ export default class Files extends View {
     const t = theme();
     const font = this.code ? settings() : null;
     const bare = props()?.bare === true;
-    if (this.pickedRoot !== this.root) { this.pickedRoot = this.root; this.picked.clear(); this.anchor = null; }
+    if (this.pickedRoot !== this.root) { this.pickedRoot = this.root; this.picked.clear(); this.anchor = null; this.limit = BATCH; }
     this.visible = [];
+    const tree = this.file ? [] : this.rows("", 0, [], t, this.activeFile());
+    this.grow(tree.length, cx);
     return v_flex().id("files").on_drop((e, cx) => this.drop(e, "", cx)).on_window_mouse_move((e) => this.dragMove(e)).on_window_mouse_up("left", () => this.dragEnd()).size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
       .when(!bare, el => el.rounded(10).bg(t.background).border_1().border_color(t.border))
       .child(h_flex().h(bare ? 32 : 42).flex_none().px(14).gap(8).items_center()
@@ -499,7 +515,7 @@ export default class Files extends View {
           .child((bare ? div().font_medium() : div().font_semibold()).child("Files"))
           .when(this.loading && this.stale && !this.file, el => el.child(svg("mods/workspace-chrome/spinner.svg").size(11).flex_none().text_color(t.dim).spin(900))))
         .child(div().flex_1().min_w(0).truncate().text_right().text_size(bare ? 12.5 : 12).text_color(t.dim).child(this.file ?? this.root?.split(/[\\/]/).pop() ?? "")))
-      .when(!this.file, el => el.child(v_flex().id("files-tree").on_mouse_down("right", (e) => this.contextMenu(e, "", "root")).flex_1().min_h(0).overflow_y_scrollbar().p(6).children(this.rows("", 0, [], t))
+      .when(!this.file, el => el.child(v_flex().id("files-tree").on_mouse_down("right", (e) => this.contextMenu(e, "", "root")).flex_1().min_h(0).overflow_y_scrollbar().p(6).children(tree)
         .when(Boolean(this.error) || !this.entries.get("")?.length, el => el.child(div().p(8).text_size(12).text_color(t.dim).child(this.error || (this.loading ? "Loading files..." : this.root ? "No files" : "No folder"))))
         .when(this.limited, el => el.child(div().p(8).text_size(11).text_color(t.dim).child("File list limited to 500 entries per folder and 5,000 total")))))
       .when(Boolean(this.file), el => el.child(this.code
